@@ -137,9 +137,7 @@ class CertVerificationService
                 $body .= $chunk; return strlen($chunk);
             };
             curl_setopt_array($handle, $options);
-            try {
-                if (!curl_exec($handle) || curl_getinfo($handle, CURLINFO_RESPONSE_CODE) !== 200) throw new \RuntimeException('验收DNS查询失败');
-            } finally { curl_close($handle); }
+            if (!curl_exec($handle) || curl_getinfo($handle, CURLINFO_RESPONSE_CODE) !== 200) throw new \RuntimeException('验收DNS查询失败');
             $data = json_decode($body, true);
             if (!is_array($data) || (int)($data['Status'] ?? -1) !== 0) throw new \RuntimeException('验收域名解析失败');
             foreach (($data['Answer'] ?? []) as $answer) {
@@ -163,12 +161,10 @@ class CertVerificationService
         $options[CURLOPT_NOBODY] = true;
         $options[CURLOPT_CERTINFO] = true;
         curl_setopt_array($handle, $options);
-        try {
-            if (!curl_exec($handle)) throw new \RuntimeException('TLS验收连接失败: ' . curl_error($handle));
-            $certificates = curl_getinfo($handle, CURLINFO_CERTINFO);
-            if (empty($certificates[0]['Cert'])) throw new \RuntimeException('TLS连接未返回证书');
-            return $certificates[0]['Cert'];
-        } finally { curl_close($handle); }
+        if (!curl_exec($handle)) throw new \RuntimeException('TLS验收连接失败: ' . curl_error($handle));
+        $certificates = curl_getinfo($handle, CURLINFO_CERTINFO);
+        if (empty($certificates[0]['Cert'])) throw new \RuntimeException('TLS连接未返回证书');
+        return $certificates[0]['Cert'];
     }
 
     private function options(float $deadline): array

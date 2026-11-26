@@ -9,6 +9,7 @@
     <p>每个域名保留最近 100 份快照。以后可从“域名管理 → 解析记录 → 日志 → 变更历史与快照”回到这里。执行受保护的解析变更前也会自动保存快照；根域名 NS 和 SOA 不通过快照回滚修改。</p>
     <p><strong>批量任务用于执行变更：</strong>在下方填写并预览变更后，可选择立即执行，或加入后台执行，再到侧栏底部的<a href="/batch">批量任务</a>查看进度。保存快照本身不会修改 DNS，也不会进入任务队列。</p>
     <div id="historyMessage" role="status" aria-live="polite"></div>
+    <div class="form-group"><label for="snapshotLabel">快照说明（可选）</label><input id="snapshotLabel" maxlength="120" class="form-control" placeholder="例如：切换邮件服务前"></div>
     <div class="btn-toolbar" style="margin-bottom:16px"><a href="/record/{$domainId}" class="btn btn-default"><i class="fa fa-arrow-left"></i> 返回解析列表</a><button type="button" id="createSnapshot" class="btn btn-primary"><i class="fa fa-camera"></i> 保存快照</button><button type="button" id="reloadSnapshots" class="btn btn-default"><i class="fa fa-refresh"></i> 刷新</button></div>
     <table id="snapshotTable"></table>
   </div>
@@ -24,24 +25,54 @@
   </div>
 </div>
 </div></div>
-<div class="modal fade" id="detailModal" tabindex="-1" role="dialog" aria-labelledby="detailTitle"><div class="modal-dialog modal-lg" role="document"><div class="modal-content"><div class="modal-header"><button type="button" class="close" data-dismiss="modal" aria-label="关闭"><span aria-hidden="true">&times;</span></button><h4 id="detailTitle" class="modal-title">快照记录</h4></div><div class="modal-body"><div class="table-responsive"><table class="table table-striped"><thead id="detailHead"></thead><tbody id="detailBody"></tbody></table></div><p id="previewExpiry" class="text-muted"></p>
+<div class="modal fade" id="detailModal" tabindex="-1" role="dialog" aria-labelledby="detailTitle"><div class="modal-dialog modal-lg" role="document"><div class="modal-content"><div class="modal-header"><button type="button" class="close" data-dismiss="modal" aria-label="关闭"><span aria-hidden="true">&times;</span></button><h4 id="detailTitle" class="modal-title">快照记录</h4></div><div class="modal-body">
+<div id="snapshotTools" hidden>
+  <div class="form-group"><label for="snapshotFilter">筛选快照记录</label><input type="search" id="snapshotFilter" class="form-control" placeholder="主机记录、类型、记录值或备注"></div>
+  <div class="form-group">
+    <button type="button" id="downloadSnapshot" class="btn btn-default">下载完整 JSON</button>
+    <button type="button" id="setCompareBase" class="btn btn-default">设为比较起点</button>
+    <button type="button" id="compareSnapshots" class="btn btn-default" hidden>比较</button>
+  </div>
+  <div class="form-group"><button type="button" id="snapshotPrev" class="btn btn-default btn-sm">上一页</button>
+    <span id="snapshotPage" role="status"></span>
+    <button type="button" id="snapshotNext" class="btn btn-default btn-sm">下一页</button></div>
+</div>
+<div class="table-responsive"><table class="table table-striped"><thead id="detailHead"></thead><tbody id="detailBody"></tbody></table></div><p id="previewExpiry" class="text-muted"></p>
 {if request()->user['type'] == 'user' && checkPermission(1)}<div class="form-group" id="enqueueOptions" style="display:none"><label for="taskName">后台任务名称（可选）</label><input id="taskName" type="text" class="form-control" maxlength="120" placeholder="留空使用域名与变更类型命名"><p class="help-block">加入后台任务后可关闭页面，并在任务列表查看进度；已有变更不会因取消任务而撤销。</p></div>{/if}
 <div id="applyMessage" role="status" aria-live="polite"></div></div><div class="modal-footer"><button type="button" class="btn btn-default" data-dismiss="modal">关闭</button>{if request()->user['type'] == 'user' && checkPermission(1)}<button type="button" class="btn btn-primary" id="enqueueChanges" style="display:none">加入后台任务</button>{/if}<button type="button" class="btn btn-danger" id="applyChanges" style="display:none">确认执行以上变更</button></div></div></div></div>
 {/block}
 {block name="script"}
+<script src="/static/js/FileSaver-2.0.5.min.js"></script>
 <script src="/static/js/bootstrap-table-1.21.4.min.js"></script>
 <script src="/static/js/custom.js?v={:config('app.version')}"></script>
 <script>
 $(function () {
   'use strict';
   var domainId = {$domainId}, token = null, busy = false;
+  var current = null, baseId = null, page = 0, detailGeneration = 0;
+  var columns = {Name:'主机记录', Type:'类型', Value:'记录值', Line:'线路', TTL:'TTL', MX:'MX', Weight:'权重', Mode:'模式', Status:'状态', Remark:'备注'};
   var actions = {add: '添加', update: '修改', delete: '删除', status: '调整状态', remark: '修改备注'};
   function message(target, text, danger) { $(target).empty().append($('<div>').addClass('alert ' + (danger ? 'alert-danger' : 'alert-success')).text(text)); }
-  function post(path, data, done) { $.ajax({
-    url: path + '/' + domainId, type: 'POST', data: data, dataType: 'json'}).done(function (r) { if (r.code !== 0) { message('#historyMessage', r.msg || '操作失败', true); if (r.data) message('#applyMessage', r.msg || '操作失败', true); done && done(r); return; } done && done(r); }).fail(function () { message('#historyMessage', '请求失败，请检查网络后重试', true); }); }
+  function post(path, data, done) {
+    var version = ++detailGeneration;
+    $.ajax({
+      url: path + '/' + domainId, type: 'POST', data: data, dataType: 'json'
+    }).done(function(r){
+      if (version !== detailGeneration) return;
+      if (r.code !== 0) {
+        message($('#detailModal').hasClass('in') ? '#applyMessage' : '#historyMessage', r.msg || '操作失败', true);
+        return;
+      }
+      done(r);
+    }).fail(function(){
+      if (version === detailGeneration) message($('#detailModal').hasClass('in') ? '#applyMessage' : '#historyMessage', '请求失败，请检查网络后重试', true);
+    });
+  }
   function cell(row, value) { $('<td>').css({'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere', 'max-width': '360px'}).text(value == null ? '' : (Array.isArray(value) ? value.join('\n') : String(value))).appendTo(row); }
   function summary(r) { if (!r) return '—'; return String(r.Name == null ? r.name : r.Name) + ' [' + String(r.Type == null ? r.type : r.Type) + '] ' + String(r.Value == null ? r.value : r.Value) + '\n线路: ' + String(r.Line == null ? (r.line || '') : r.Line) + '  TTL: ' + String(r.TTL == null ? (r.ttl || '') : r.TTL); }
   function preview(plan) {
+    current = null;
+    $('#snapshotTools').prop('hidden', true);
     token = plan.token; $('#applyMessage').empty(); $('#detailTitle').text('确认 DNS 变更'); $('#detailHead').empty().append('<tr><th>操作</th><th>当前记录</th><th>变更后</th></tr>'); $('#detailBody').empty();
     plan.changes.forEach(function (change) { var tr = $('<tr>').appendTo('#detailBody'), op = change.operation; cell(tr, actions[op.action] || op.action); cell(tr, summary(change.before)); cell(tr, op.action === 'delete' ? '删除该记录' : (op.action === 'status' ? (op.status === '1' ? '启用' : '暂停') : (op.action === 'remark' ? op.remark : summary(op)))); });
     $('#previewExpiry').text(plan.changes.length ? '共 ' + plan.changes.length + ' 项变更，预览有效期 10 分钟，每个用户最多保留 3 个预览。执行前会再次检查记录是否发生变化。' : '当前解析与快照一致，无需回滚。');
@@ -51,8 +82,74 @@ $(function () {
     url: '/record/history/data/' + domainId, method: 'post', contentType: 'application/x-www-form-urlencoded', sidePagination: 'server', pagination: true, pageSize: 10, escape: true, formatNoMatches: function () { return '还没有快照，点击上方“保存快照”创建当前解析的备份'; }, columns: [{field: 'id', title: '快照编号'}, {field: 'addtime', title: '创建时间'}, {field: 'label', title: '说明'}, {field: 'record_count', title: '记录数'}, {field: 'id', title: '操作', escape: false, formatter: function (id) { id = Number(id); return Number.isSafeInteger(id) && id > 0 ? '<button type="button" class="btn btn-xs btn-default snapshot-view" data-id="' + id + '">查看</button> <button type="button" class="btn btn-xs btn-warning snapshot-rollback" data-id="' + id + '">预览回滚</button>' : ''; }}]});
   $('#reloadSnapshots').on('click', function () { $('#snapshotTable').bootstrapTable('refresh'); });
   $('#createSnapshot').on('click', function () { if (busy) return; busy = true; $(this).prop('disabled', true); $.ajax({
-    url: '/record/snapshot/' + domainId, type: 'POST', dataType: 'json'}).done(function (r) { message('#historyMessage', r.code === 0 ? ('快照 #' + r.snapshot_id + ' 已保存，可在下方快照列表点击“查看”。') : (r.msg || '保存失败'), r.code !== 0); if (r.code === 0) { $('#historyMessage .alert').append(' ').append($('<button>').attr({type:'button', 'data-id':r.snapshot_id}).addClass('btn btn-sm btn-default snapshot-open-saved').text('查看刚保存的快照')); $('#snapshotTable').bootstrapTable('refresh', {pageNumber: 1}); document.getElementById('snapshotList').scrollIntoView({block:'start', behavior:'smooth'}); } }).fail(function () { message('#historyMessage', '创建快照失败，请重试', true); }).always(function () { busy = false; $('#createSnapshot').prop('disabled', false); }); });
-  function showSnapshot(id) { post('/record/history/data', {snapshotid: id}, function (r) { if (r.code !== 0) return; token = null; $('#detailTitle').text('快照 #' + id); $('#detailHead').empty().append('<tr><th>主机记录</th><th>类型</th><th>记录值</th><th>线路</th><th>TTL</th><th>状态</th><th>备注</th></tr>'); $('#detailBody').empty(); r.data.forEach(function (record) { var tr = $('<tr>').appendTo('#detailBody'); ['Name', 'Type', 'Value', 'Line', 'TTL'].forEach(function (key) { cell(tr, record[key]); }); cell(tr, record.Status === '0' ? '暂停' : '启用'); cell(tr, record.Remark); }); $('#previewExpiry,#applyMessage').empty(); $('#applyChanges,#enqueueChanges,#enqueueOptions').hide(); $('#detailModal').modal('show'); }); }
+    url: '/record/snapshot/' + domainId, type: 'POST', data: {label: $('#snapshotLabel').val().trim() || '手动快照'}, dataType: 'json'}).done(function (r) { message('#historyMessage', r.code === 0 ? ('快照 #' + r.snapshot_id + ' 已保存，可在下方快照列表点击“查看”。') : (r.msg || '保存失败'), r.code !== 0); if (r.code === 0) { $('#historyMessage .alert').append(' ').append($('<button>').attr({type:'button', 'data-id':r.snapshot_id}).addClass('btn btn-sm btn-default snapshot-open-saved').text('查看刚保存的快照')); $('#snapshotTable').bootstrapTable('refresh', {pageNumber: 1}); document.getElementById('snapshotList').scrollIntoView({block:'start', behavior:'smooth'}); } }).fail(function () { message('#historyMessage', '创建快照失败，请重试', true); }).always(function () { busy = false; $('#createSnapshot').prop('disabled', false); }); });
+  function setRecordHead(prefix) {
+    var head = $('<tr>').appendTo($('#detailHead').empty());
+    if (prefix) $('<th>').text(prefix).appendTo(head);
+    Object.values(columns).forEach(function(label){ $('<th>').text(label).appendTo(head); });
+  }
+  function recordCells(tr, record) {
+    Object.keys(columns).forEach(function(key){
+      var value = record[key];
+      if (key === 'Status') value = value == null ? '未知' : String(value) === '0' ? '暂停' : String(value) === '1' ? '启用' : value;
+      cell(tr, value);
+    });
+  }
+  function renderRecords() {
+    if (!current) return;
+    var query = $('#snapshotFilter').val().trim().toLowerCase();
+    var records = current.records.filter(function(r){
+      return !query || Object.values(r).some(function(v){return v != null && String(v).toLowerCase().includes(query);});
+    });
+    var pages = Math.max(1, Math.ceil(records.length / 100));
+    page = Math.max(0, Math.min(page, pages - 1));
+    var body = $('#detailBody').empty();
+    records.slice(page * 100, (page + 1) * 100).forEach(function(r){recordCells($('<tr>').appendTo(body), r);});
+    $('#snapshotPage').text('第 ' + (page + 1) + ' / ' + pages + ' 页 · ' + records.length + ' 条');
+    $('#snapshotPrev').prop('disabled', page === 0);
+    $('#snapshotNext').prop('disabled', page + 1 >= pages);
+  }
+  function showSnapshot(id) {
+    post('/record/history/data', {snapshotid: id}, function(r){
+      current = {id:id, records:r.data}; page = 0; token = null;
+      $('#detailTitle').text('快照 #' + id);
+      $('#snapshotTools').prop('hidden', false);
+      $('#setCompareBase').prop('disabled', baseId === id);
+      $('#compareSnapshots').text('与快照 #' + baseId + ' 比较').prop('hidden', !baseId || baseId === id);
+      $('#snapshotFilter').val(''); setRecordHead(); renderRecords();
+      $('#applyChanges,#enqueueChanges,#enqueueOptions').hide(); $('#previewExpiry,#applyMessage').empty();
+      $('#detailModal').modal('show');
+    });
+  }
+  $('#snapshotFilter').on('input', function(){page = 0; renderRecords();});
+  $('#snapshotPrev').on('click', function(){page--; renderRecords();});
+  $('#snapshotNext').on('click', function(){page++; renderRecords();});
+  $('#downloadSnapshot').on('click', function(){
+    if (!current) return;
+    var data = {domain: {:json_encode($domainName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)}, snapshot_id:current.id, records:current.records};
+    saveAs(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}), data.domain + '-snapshot-' + current.id + '.json');
+  });
+  $('#setCompareBase').on('click', function(){
+    baseId = current.id;
+    message('#historyMessage', '已选快照 #' + baseId + ' 为起点。查看另一份快照后可比较差异。');
+    $('#detailModal').modal('hide');
+  });
+  $('#compareSnapshots').on('click', function(){
+    if (!current || !baseId) return;
+    var id = current.id;
+    post('/record/history/data', {snapshotid:id, compare_from:baseId}, function(r){
+      current = null;
+      $('#snapshotTools').prop('hidden', true);
+      $('#detailTitle').text('快照 #' + baseId + ' → #' + id);
+      $('#previewExpiry').text('新增 ' + r.data.added_count + ' 条，移除 ' + r.data.removed_count + ' 条。每类最多显示 100 条，修改以一条移除和一条新增展示。');
+      setRecordHead('变更'); var body = $('#detailBody').empty();
+      ['removed','added'].forEach(function(kind){
+        r.data[kind].forEach(function(record){
+          var tr = $('<tr>').appendTo(body); cell(tr, kind === 'removed' ? '移除' : '新增'); recordCells(tr, record);
+        });
+      });
+    });
+  });
   $('#snapshotTable').on('click', '.snapshot-view', function () { showSnapshot($(this).data('id')); });
   $('#historyMessage').on('click', '.snapshot-open-saved', function () { showSnapshot($(this).data('id')); });
   $('#snapshotTable').on('click', '.snapshot-rollback', function () { post('/record/rollback/preview', {snapshotid: $(this).data('id')}, function (r) { if (r.code === 0) preview(r.data); }); });
@@ -66,7 +163,7 @@ $(function () {
     }).fail(function () { message('#applyMessage', '请求中断，请先查看后台任务列表，确认结果后再重新预览。', true); }).always(function () { busy = false; }); });
   $('#applyChanges').on('click', function () { if (!token || busy) return; var reviewed = consumePreview(); $.ajax({
     url: '/record/apply/' + domainId, type: 'POST', dataType: 'json', data: {token: reviewed}}).done(function (r) { var text = r.msg || '操作失败'; if (r.data && r.data.results) r.data.results.filter(function (item) { return !item.success; }).forEach(function (item) { text += '；第 ' + (item.index + 1) + ' 项：' + item.message; }); message('#applyMessage', text, r.code !== 0); $('#snapshotTable').bootstrapTable('refresh'); }).fail(function () { message('#applyMessage', '请求中断，操作结果可能已生效。请刷新解析列表后重新预览。', true); }).always(function () { busy = false; }); });
-  $('#detailModal').on('hidden.bs.modal', function () { token = null; $('#applyChanges,#enqueueChanges').prop('disabled', true); });
+  $('#detailModal').on('hidden.bs.modal', function () { detailGeneration++; current = null; token = null; $('#applyChanges,#enqueueChanges').prop('disabled', true); });
 });
 </script>
 {/block}

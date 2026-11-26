@@ -175,6 +175,7 @@ class cloudflare implements DnsInterface
         if ($Type == 'CAA' || $Type == 'SRV') {
             unset($param['content']);
             $param['data'] = $this->convertValue($Value, $Type);
+            if ($param['data'] === false) return false;
         }
         $data = $this->send_reuqest('POST', '/zones/'.$this->domainid.'/dns_records', $param);
         return is_array($data) ? $data['result']['id'] : false;
@@ -188,6 +189,7 @@ class cloudflare implements DnsInterface
         if ($Type == 'CAA' || $Type == 'SRV') {
             unset($param['content']);
             $param['data'] = $this->convertValue($Value, $Type);
+            if ($param['data'] === false) return false;
         }
         $data = $this->send_reuqest('PATCH', '/zones/'.$this->domainid.'/dns_records/'.$RecordId, $param);
         return is_array($data);
@@ -261,7 +263,7 @@ class cloudflare implements DnsInterface
     private function convertType($type)
     {
         $convert_dict = ['REDIRECT_URL' => 'URI', 'FORWARD_URL' => 'URI'];
-        if (array_key_exists($type, $convert_dict)) {
+        if ($type !== null && array_key_exists($type, $convert_dict)) {
             return $convert_dict[$type];
         }
         return $type;
@@ -269,31 +271,24 @@ class cloudflare implements DnsInterface
 
     private function convertValue($value, $type)
     {
-        if ($type == 'SRV') {
-            $arr = explode(' ', $value);
-            if (count($arr) > 3) {
-                $data = [
-                    'priority' => intval($arr[0]),
-                    'weight' => intval($arr[1]),
-                    'port' => intval($arr[2]),
-                    'target' => $arr[3],
-                ];
-            } else {
-                $data = [
-                    'weight' => intval($arr[0]),
-                    'port' => intval($arr[1]),
-                    'target' => $arr[2],
-                ];
+        if ($type === 'CAA') {
+            $parts = preg_split('/\s+/', trim($value), 3);
+            if (count($parts) === 3 && ctype_digit($parts[0]) && (int)$parts[0] <= 255) {
+                return ['flags' => (int)$parts[0], 'tag' => $parts[1], 'value' => trim($parts[2], '"')];
             }
-        } elseif ($type == 'CAA') {
-            $arr = explode(' ', $value);
-            $data = [
-                'flags' => intval($arr[0]),
-                'tag' => $arr[1],
-                'value' => trim($arr[2], '"'),
-            ];
+        } elseif ($type === 'SRV') {
+            $parts = preg_split('/\s+/', trim($value));
+            if (count($parts) === 3 || count($parts) === 4) {
+                $target = array_pop($parts);
+                $numbers = array_filter($parts, static fn($n) => ctype_digit($n) && (int)$n <= 65535);
+                if (count($numbers) === count($parts)) {
+                    $data = count($parts) === 3 ? ['priority' => (int)array_shift($parts)] : [];
+                    return $data + ['weight' => (int)$parts[0], 'port' => (int)$parts[1], 'target' => $target];
+                }
+            }
         }
-        return $data;
+        $this->setError($type.' 记录格式错误');
+        return false;
     }
 
     private function send_reuqest($method, $path, $params = null)

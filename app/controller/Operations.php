@@ -55,7 +55,11 @@ class Operations extends BaseController
                 $out[]=['kind'=>$key,'kind_name'=>$label,'id'=>$row['id'],'name'=>$row['name'] ?? $row['rr'] ?? ($label.' #'.$row['id']), 'status'=>$state, 'progress'=>isset($row['total']) ? $row['completed'].'/'.$row['total'] : null,'error'=>\app\lib\SensitiveLog::filter($row['error'] ?? $row['errmsg'] ?? ''),'updated_at'=>self::time($row['updatetime'] ?? $row['lasttime'] ?? $row['checktime'] ?? null),'next_at'=>self::time($row['retrytime'] ?? $row['nexttime'] ?? $row['checknexttime'] ?? null),'url'=>$url];
             }
         }
-        usort($out,fn($a,$b)=>strcmp($b['updated_at'],$a['updated_at']));
+        usort($out, static function ($a, $b) {
+            $left = $a['updated_at'] === '—' ? '' : $a['updated_at'];
+            $right = $b['updated_at'] === '—' ? '' : $b['updated_at'];
+            return strcmp($right, $left) ?: strcmp($a['kind'], $b['kind']) ?: $b['id'] <=> $a['id'];
+        });
         return $out;
     }
 
@@ -76,17 +80,24 @@ class Operations extends BaseController
     private function matrix(): array
     {
         $out=[];
-        foreach (Db::name('cert_deploy')->field('id,oid,status,remark,info,lasttime')->order('id','desc')->limit(100)->select() as $row) {
+        $rows = Db::name('cert_deploy')->alias('D')->leftJoin('cert_order O', 'D.oid=O.id')
+            ->field('D.id,D.oid,D.status,D.remark,D.info,D.lasttime,O.fullchain,O.expiretime')
+            ->order('D.id', 'desc')->limit(100)->select();
+        $fingerprints = [];
+        foreach ($rows as $row) {
             $info=json_decode($row['info'] ?? '{}',true) ?: [];
-            $order=Db::name('cert_order')->field('fullchain,expiretime')->where('id',$row['oid'])->find();
-            try { $expected=$order && $order['fullchain'] ? \app\service\CertVerificationService::fingerprint($order['fullchain']) : null; } catch (\Throwable $e) { $expected=null; }
+            $oid = $row['oid'];
+            if (!array_key_exists($oid, $fingerprints)) {
+                try { $fingerprints[$oid] = $row['fullchain'] ? \app\service\CertVerificationService::fingerprint($row['fullchain']) : null; }
+                catch (\Throwable $e) { $fingerprints[$oid] = null; }
+            }
             $verification=$info['_tls_verification'] ?? [];
             $targets=[];
             foreach ($info['_targets'] ?? [] as $target) $targets[]=array_intersect_key($target,array_flip(['target','status','error','updated_at']));
             $probes=[];
             foreach ($verification['targets'] ?? [] as $target) $probes[]=array_intersect_key($target,array_flip(['host','port','address','status','expected_sha256','observed_sha256','expires_at','error']));
             if (!$probes && isset($verification['status'])) $probes[]=array_intersect_key($verification,array_flip(['host','port','status','expected_sha256','observed_sha256','error']));
-            $out[]=['id'=>$row['id'],'oid'=>$row['oid'],'name'=>$row['remark'] ?: '部署 #'.$row['id'],'status'=>$row['status'],'expected_sha256'=>$expected,'deployed_sha256'=>$info['_certificate_sha256'] ?? null,'expires_at'=>$order['expiretime'] ?? null,'targets'=>$targets,'verification'=>$probes,'lasttime'=>$row['lasttime']];
+            $out[]=['id'=>$row['id'],'oid'=>$row['oid'],'name'=>$row['remark'] ?: '部署 #'.$row['id'],'status'=>$row['status'],'expected_sha256'=>$fingerprints[$oid],'deployed_sha256'=>$info['_certificate_sha256'] ?? null,'expires_at'=>$row['expiretime'],'targets'=>$targets,'verification'=>$probes,'lasttime'=>$row['lasttime']];
         }
         return $out;
     }
@@ -125,7 +136,10 @@ class Operations extends BaseController
             if ($id<1) throw new \InvalidArgumentException('ID无效');
             if (in_array($action,['watch','baseline','check_drift','disable_watch'],true)) {
                 $domain=Db::name('domain')->where('id',$id)->find();if(!$domain)throw new \RuntimeException('域名不存在');
-                if ($action==='check_drift') DriftService::check($domain);
+                if ($action==='check_drift') {
+                    $result = DriftService::check($domain);
+                    if ($result['error']) throw new \RuntimeException($result['error']);
+                }
                 elseif ($action==='disable_watch') { $lock=\app\service\DnsChangeService::lock($domain);try{Db::name('dns_watch')->where('did',$id)->update(['enabled'=>0]);}finally{flock($lock,LOCK_UN);fclose($lock);} }
                 else DriftService::capture($domain,input('post.interval/d',3600));
             } elseif ($action==='credential_save' || $action==='credential_check') {
@@ -143,7 +157,10 @@ class Operations extends BaseController
                         else $db->name('credential_health')->insert($where+$update+['version'=>OperationsService::credentialVersion($account)]);
                     } finally {try{$lock->release();}finally{$db->close();}}
                 }
-            } elseif ($action==='notification_retry') Db::name('notification_job')->where('id',$id)->where('status',-1)->update(['status'=>0,'attempts'=>0,'nexttime'=>time(),'error'=>null]);
+            } elseif ($action==='notification_retry') {
+                $updated = Db::name('notification_job')->where('id',$id)->where('status',-1)->update(['status'=>0,'attempts'=>0,'nexttime'=>time(),'error'=>null]);
+                if (!$updated) throw new \RuntimeException('通知已处理或不存在，请刷新列表');
+            }
             else throw new \InvalidArgumentException('操作无效');
             api_write_log('运行中心:'.$action,'ID:'.$id);
             return json(['code'=>0,'msg'=>'操作成功']);

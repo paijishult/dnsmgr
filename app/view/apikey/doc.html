@@ -133,7 +133,6 @@ function dnsmgr_api($path, array $params = []) {
     $ch = curl_init('{$siteurl}/api' . $path);
     curl_setopt_array($ch, [CURLOPT_POST =&gt; true, CURLOPT_POSTFIELDS =&gt; http_build_query($params), CURLOPT_RETURNTRANSFER =&gt; true, CURLOPT_TIMEOUT =&gt; 60]);
     $res = curl_exec($ch);
-    curl_close($ch);
     return json_decode($res, true);
 }
 

@@ -44,7 +44,7 @@ namespace {
         app\lib\SshSecurity::upload($GLOBALS['ssh_resource'],'/trusted/target.key','fixture-private-bytes');sshCheck($GLOBALS['ssh_files']['/trusted/target.key']==='fixture-private-bytes'&&array_values($GLOBALS['ssh_modes'])[0]===0600,'SFTP key bytes are private before atomic replacement');
         $GLOBALS['ssh_chmod_fail']=true;sshReject(fn()=>app\lib\SshSecurity::upload($GLOBALS['ssh_resource'],'/trusted/failed.key','must-not-write'),'SFTP permission failure stops writing');sshCheck(!isset($GLOBALS['ssh_files']['/trusted/failed.key']),'A permission failure never replaces the target');$GLOBALS['ssh_chmod_fail']=false;
         $sslConfig=$directory.'/openssl.cnf';app\lib\SecureFiles::write($sslConfig,"[req]\ndefault_bits=2048\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=example.com\n");
-        $key=openssl_pkey_new(['private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);$issuer="fixture' ; $(touch /tmp/dnsmgr-must-not-exist) ; END_CERT";
+        $key=openssl_pkey_new(['config'=>$sslConfig,'private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);$issuer="fixture' ; $(touch /tmp/dnsmgr-must-not-exist) ; END_CERT";
         $csr=openssl_csr_new(['commonName'=>$issuer],$key,['config'=>$sslConfig]);$cert=openssl_csr_sign($csr,null,$key,1,['config'=>$sslConfig]);openssl_x509_export($cert,$pem);openssl_pkey_export($key,$private,null,['config'=>$sslConfig]);
         $info=[];(new app\lib\deploy\fnos($config))->deploy($pem,$private,['domainList'=>['example.com']],$info);
         sshCheck($GLOBALS['ssh_directories']===[],'FnOS upload directories are cleaned up');

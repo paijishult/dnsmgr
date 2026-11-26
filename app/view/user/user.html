@@ -325,8 +325,8 @@ var CreatePassword = function (len)
 {
 	var str = "abcdefhjmnpqrstuvwxyz23456789ABCDEFGHJKLMNPQRSTUVWYXZ";
 	var pass = '';
-    for (var i = 0; i < len; i++ ) 
-        pass += str.charAt(Math.floor( Math.random() * str.length));
+    var random = window.crypto.getRandomValues(new Uint32Array(len));
+    for (var i = 0; i < len; i++) pass += str.charAt(random[i] % str.length);
 	return pass;
 }
 $(document).ready(function(){

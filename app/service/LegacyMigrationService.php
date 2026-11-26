@@ -18,13 +18,18 @@ class LegacyMigrationService
         $db = TaskLockService::connection();
         $lock = new TaskLockService($db, 'legacy-schema-migration');
         try {
-            $lock->acquire();
+            $lock->acquire(5);
+            $old = (int)$db->name('config')->where('key', 'version')->value('value');
+            if ($old > $target) throw new RuntimeException('数据库版本高于当前程序，不支持直接降级');
+            if ($old === $target) {
+                Config::set(['version' => (string)$target], 'sys');
+                return;
+            }
             $prefix = (string)config('database.connections.mysql.prefix', env('database.prefix', 'dnsmgr_'));
             if (!preg_match('/\A[a-zA-Z0-9_]{0,64}\z/D', $prefix)) throw new RuntimeException('数据库表前缀不合法');
             $source = file_get_contents(app()->getAppPath() . 'sql/update.sql');
             if ($source === false) throw new RuntimeException('数据库升级脚本不存在');
             self::apply($db, str_replace('dnsmgr_', $prefix, $source));
-            $old = (int)$db->name('config')->where('key', 'version')->value('value');
             self::convertAccounts($db);
             if ($old > 0 && $old < 1050 && config_get('admin_skin')) {
                 $db->name('config')->replace()->insert(['key' => 'admin_skin', 'value' => 'skin-modern']);

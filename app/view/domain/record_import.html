@@ -14,17 +14,25 @@
 		<div class="form-group">
 			<label>选择Excel文件</label>
 			<input type="file" id="excel-file" class="form-control" accept=".xlsx,.xls">
-			<p class="help-block">首个工作表须包含：主机记录、记录类型、线路类型、记录值、TTL；权重列可选。未匹配到的线路将使用默认线路。</p>
+			<p class="help-block">工作表列名支持中文或英文，常用列有主机记录、记录类型、线路类型、记录值、TTL；权重和备注可选。默认使用首个工作表。未匹配到的线路使用默认线路，可在预览时选择跳过。</p>
+		</div>
+		<div class="form-group"><button type="button" class="btn btn-default" id="import-template">下载 Excel 模板</button></div>
+		<div class="form-group" id="sheet-options" hidden>
+			<label for="import-sheet">导入工作表</label><select class="form-control" id="import-sheet"></select>
+			<label class="checkbox-inline"><input type="checkbox" id="strict-lines"> 跳过无法匹配的线路</label>
+			<label class="checkbox-inline"><input type="checkbox" id="skip-duplicates"> 跳过表内完全相同的记录</label>
 		</div>
 		<div id="import-toolbar" style="display:none;margin-bottom:12px;">
 			<button type="button" id="confirm-import" class="btn btn-primary" onclick="startImport()"><i class="fa fa-check"></i> 确认添加</button>
-			<span id="record-count" style="margin-left:10px;"></span>
+			<button type="button" id="pause-import" class="btn btn-default" hidden>处理完当前行后暂停</button>
+			<button type="button" id="export-results" class="btn btn-default">导出逐行报告</button>
+			<span role="status" id="record-count" style="margin-left:10px;"></span>
 		</div>
 		<div id="preview-container" class="table-responsive" style="display:none;max-height:600px;overflow:auto;">
 			<table class="table table-striped table-hover table-bordered">
 				<thead>
 					<tr>
-						<th style="width:60px;">序号</th>
+						<th style="width:60px;">表格行</th>
 						<th>主机记录</th>
 						<th>记录类型</th>
 						<th>线路类型</th>
@@ -47,18 +55,53 @@
 <script src="/static/js/xlsx.full.min.js"></script>
 <script>
 var recordLine = {:json_encode($recordLine, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)};
-var dnsconfig = {:json_encode($dnsconfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)};
 var defaultLineId = {:json_encode($defaultLine, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)};
 var minTTL = parseInt('{$minTTL}', 10) || 1;
 var importRecords = [];
 var importing = false;
+var paused = false;
+var started = false;
+var workbook = null;
+var fileGeneration = 0;
+var headers = ['主机记录', '记录类型', '线路类型', '记录值', 'TTL', '权重', '备注'];
 var lineMatcher = createLineMatcher(recordLine, defaultLineId);
 
 $(document).ready(function(){
 	$('#excel-file').on('change', function(){
-		if(this.files && this.files[0]) readExcelFile(this.files[0]);
+		fileGeneration++;
+		workbook = null;
+		started = false;
+		$('#sheet-options').prop('hidden', true);
+		$('#import-sheet,#strict-lines,#skip-duplicates').prop('disabled', false);
+		resetPreview();
+		if(this.files && this.files[0]) readExcelFile(this.files[0], fileGeneration);
+	});
+	$('#import-sheet,#strict-lines,#skip-duplicates').on('change', previewSheet);
+	$('#pause-import').on('click', function(){ paused = true; this.disabled = true; });
+	$('#import-template').on('click', function(){
+		writeWorkbook([headers], '解析记录', 'DNS导入模板.xlsx');
+	});
+	$('#export-results').on('click', function(){
+		var rows = [['工作表', '行号'].concat(headers, ['实际线路', '实际TTL', 'MX 优先级', '处理结果'])];
+		importRecords.forEach(function(r){
+			rows.push([$('#import-sheet').val(), r.sourceRow, r.name, r.type, r.lineDescription, r.value,
+				r.sourceTtl, r.sourceWeight, r.remark, r.lineName, Number.isFinite(r.ttl) ? r.ttl : '', r.mx, r.result]);
+		});
+		writeWorkbook(rows, '导入报告', 'DNS导入报告.xlsx');
 	});
 });
+
+function writeWorkbook(rows, title, file){
+	var book = XLSX.utils.book_new();
+	XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), title);
+	XLSX.writeFile(book, file);
+}
+
+function previewSheet(){
+	if(!workbook || started) return;
+	var sheet = workbook.Sheets[$('#import-sheet').val()];
+	parseExcelRows(XLSX.utils.sheet_to_json(sheet, {defval: '', raw: false}));
+}
 
 function normalizeText(value){
 	return value === null || typeof value === 'undefined' ? '' : String(value).trim();
@@ -97,7 +140,7 @@ function canonicalLineName(value){
 		'Oceania': '大洋洲',
 		'Africa': '非洲',
 	};
-	if(aliases[name]) return aliases[name];
+	if(Object.prototype.hasOwnProperty.call(aliases, name)) return aliases[name];
 
 	name = name.replace(/(东北|华东|华中|华南|西北|西南)地区/g, '$1');
 	var prefixes = ['中国地区_', '中国大陆_', '中国_', '东北_', '华东_', '华中_', '华南_', '西北_', '西南_',
@@ -124,14 +167,14 @@ function canonicalLineName(value){
 		}
 	}
 	name = normalizeLineText(name);
-	return aliases[name] || name;
+	return Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : name;
 }
 
 function createLineMatcher(lines, defaultId){
-	var byId = {};
+	var byId = Object.create(null);
 	for(var i = 0; i < lines.length; i++) byId[String(lines[i].id)] = lines[i];
 
-	var map = {};
+	var map = Object.create(null);
 	var defaultItem = byId[String(defaultId)] || (lines.length ? lines[0] : {id: defaultId || '', name: '默认'});
 	for(var j = 0; j < lines.length; j++){
 		var lineKey = canonicalLineName(lines[j].name);
@@ -142,34 +185,39 @@ function createLineMatcher(lines, defaultId){
 	return {
 		match: function(description){
 			var requestedName = canonicalLineName(description);
-			var item = map[requestedName] || defaultItem;
+			var matched = map[requestedName] || byId[normalizeText(description)];
+			var item = matched || defaultItem;
 			return {
 				id: String(item.id),
 				name: normalizeText(item.name),
-				isDefault: !!requestedName && item === defaultItem && requestedName !== canonicalLineName(item.name)
+				isDefault: !!requestedName && !matched && requestedName !== '默认'
 			};
 		}
 	};
 }
 
-function readExcelFile(file){
+function readExcelFile(file, generation){
 	if(typeof XLSX === 'undefined'){
 		layer.alert('Excel组件加载失败，请刷新页面后重试', {icon: 2});
 		return;
 	}
 	var reader = new FileReader();
 	reader.onload = function(event){
+		if(generation !== fileGeneration) return;
 		try{
-			var workbook = XLSX.read(new Uint8Array(event.target.result), {type: 'array'});
+			workbook = XLSX.read(new Uint8Array(event.target.result), {type: 'array'});
 			if(!workbook.SheetNames.length) throw new Error('Excel中没有工作表');
-			var rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {defval: '', raw: false});
-			parseExcelRows(rows);
+			var select = $('#import-sheet').empty();
+			workbook.SheetNames.forEach(function(name){ $('<option>').val(name).text(name).appendTo(select); });
+			$('#sheet-options').prop('hidden', false);
+			previewSheet();
 		}catch(e){
 			resetPreview();
 			layer.alert('读取Excel失败：' + htmlEscape(e.message), {icon: 2});
 		}
 	};
 	reader.onerror = function(){
+		if(generation !== fileGeneration) return;
 		resetPreview();
 		layer.alert('读取Excel文件失败', {icon: 2});
 	};
@@ -184,18 +232,20 @@ function getColumn(row, names){
 }
 
 function parseExcelRows(rows){
+	var seen = new Map();
+	var strict = $('#strict-lines').prop('checked');
+	var deduplicate = $('#skip-duplicates').prop('checked');
 	importRecords = [];
 	for(var i = 0; i < rows.length; i++){
 		var source = rows[i];
 		var name = getColumn(source, ['主机记录', '主机名', 'Name', 'name']);
 		var type = getColumn(source, ['记录类型', '类型', 'Type', 'type']).toUpperCase();
-		var lineDescription = getColumn(source, ['线路类型', '线路', 'LineName', 'line']);
+		var lineDescription = getColumn(source, ['线路类型', '线路', 'LineName', 'Line', 'line']);
 		var value = getColumn(source, ['记录值', 'Value', 'value']);
 		var ttlText = getColumn(source, ['TTL', 'ttl']);
 		var weightText = getColumn(source, ['权重', 'Weight', 'weight']);
 		var remark = getColumn(source, ['备注', 'Remark', 'remark']);
-		if(!name && !type && !lineDescription && !value && !ttlText && !weightText) continue;
-		if((type == 'NS' || type == 'SOA') && name == '@') continue;
+		if(!name && !type && !lineDescription && !value && !ttlText && !weightText && !remark) continue;
 
 		if(type === '显性URL') type = 'REDIRECT_URL';
 		if(type === '隐性URL') type = 'FORWARD_URL';
@@ -207,15 +257,25 @@ function parseExcelRows(rows){
 				mx = parseInt(mxMatch[2], 10);
 			}
 		}
-		var ttl = ttlText === '' ? Math.max(600, minTTL) : parseInt(ttlText, 10);
-		if(!isNaN(ttl) && ttl < minTTL) ttl = minTTL;
-		var weight = weightText === '' ? 0 : parseInt(weightText, 10);
+		var ttl = ttlText === '' ? Math.max(600, minTTL) : Number(ttlText);
+		if(/^\d+$/.test(ttlText) && ttl < minTTL) ttl = minTTL;
+		var weight = weightText === '' ? 0 : Number(weightText);
 		var matchedLine = lineMatcher.match(lineDescription);
 		var errors = [];
 		if(!name) errors.push('主机记录为空');
 		if(!type) errors.push('记录类型为空');
 		if(!value) errors.push('记录值为空');
-		if(isNaN(ttl)) errors.push('TTL格式错误');
+		if(ttlText && (!/^\d+$/.test(ttlText) || !Number.isSafeInteger(ttl) || ttl > 2147483647)) errors.push('TTL格式错误');
+		if(weightText && (!/^\d+$/.test(weightText) || !Number.isSafeInteger(weight) || weight > 2147483647)) errors.push('权重格式错误');
+		if(mx > 65535) errors.push('MX 优先级超出范围');
+		if((type === 'NS' || type === 'SOA') && name === '@') errors.push('保留根域名记录');
+		if(strict && matchedLine.isDefault) errors.push('线路未匹配');
+		var sourceRow = Number.isInteger(source.__rowNum__) ? source.__rowNum__ + 1 : i + 2;
+		var key = JSON.stringify([name.toLowerCase(), type, matchedLine.id, value, ttl, weight, mx, remark]);
+		if(!errors.length && deduplicate){
+			if(seen.has(key)) errors.push('与第 ' + seen.get(key) + ' 行重复');
+			else seen.set(key, sourceRow);
+		}
 
 		importRecords.push({
 			name: name,
@@ -226,10 +286,13 @@ function parseExcelRows(rows){
 			lineFallback: matchedLine.isDefault,
 			value: value,
 			ttl: ttl,
-			weight: isNaN(weight) ? 0 : weight,
+			weight: weight,
 			mx: mx,
 			remark: remark,
-			valid: errors.length === 0,
+			sourceRow: sourceRow,
+			sourceTtl: ttlText,
+			sourceWeight: weightText,
+			state: errors.length ? 'skipped' : 'pending',
 			result: errors.length ? errors.join('；') : '待添加'
 		});
 	}
@@ -258,31 +321,42 @@ function renderPreview(){
 			lineText += ' → ' + record.lineName;
 		}
 		var $row = $('<tr>');
-		$row.append($('<td>').text(i + 1));
+		$row.append($('<td>').text(record.sourceRow));
 		$row.append($('<td>').text(record.name));
 		$row.append($('<td>').text(record.type));
 		$row.append($('<td>').text(lineText));
 		$row.append($('<td>').text(record.value));
-		$row.append($('<td>').text(record.ttl));
-		$row.append($('<td>').text(record.weight));
+		$row.append($('<td>').text(Number.isFinite(record.ttl) ? record.ttl : record.sourceTtl));
+		$row.append($('<td>').text(Number.isFinite(record.weight) ? record.weight : record.sourceWeight));
 		$row.append($('<td>').attr('id', 'import-result-' + i)
-			.addClass(record.valid ? 'text-muted' : 'text-danger').text(record.result));
+			.addClass(record.state === 'pending' ? 'text-muted' : 'text-danger').text(record.result));
 		$body.append($row);
 	}
 	$('#record-count').text('共 ' + importRecords.length + ' 条待处理记录');
 	$('#preview-container,#import-toolbar').show();
-	$('#confirm-import').prop('disabled', false);
+	updateImportControls();
+}
+
+function updateImportControls(){
+	var counts = {pending:0, success:0, failed:0, unknown:0, skipped:0};
+	importRecords.forEach(function(r){ counts[r.state]++; });
+	$('#record-count').text('待添加 ' + counts.pending + ' · 成功 ' + counts.success + ' · 失败 ' + counts.failed +
+		' · 跳过 ' + counts.skipped + ' · 待核实 ' + counts.unknown);
+	$('#confirm-import').prop('disabled', importing || !counts.pending).text(started ? '继续添加剩余记录' : '确认添加');
+	$('#pause-import').prop('hidden', !importing).prop('disabled', paused);
 }
 
 async function startImport(){
-	if(importing || !importRecords.length) return;
+	if(importing || !importRecords.some(function(r){ return r.state === 'pending'; })) return;
 	importing = true;
-	$('#confirm-import,#excel-file').prop('disabled', true);
-	var success = 0;
-	var fail = 0;
+	started = true;
+	paused = false;
+	$('#excel-file,#import-sheet,#strict-lines,#skip-duplicates,#export-results').prop('disabled', true);
+	updateImportControls();
 
-	for(var i = 0; i < importRecords.length; i++){
+	for(var i = 0; i < importRecords.length && !paused; i++){
 		var record = importRecords[i];
+		if(record.state !== 'pending') continue;
 		var $result = $('#import-result-' + i);
 		$result.removeClass('text-muted text-danger text-success').addClass('text-info').text('正在添加...');
 		try{
@@ -302,30 +376,25 @@ async function startImport(){
 				}
 			});
 			if(response.code === 0){
-				success++;
+				record.state = 'success';
 				record.result = '添加成功';
 				$result.removeClass('text-info').addClass('text-success').text(record.result);
 			}else{
-				fail++;
+				record.state = 'failed';
 				record.result = response.msg || '添加失败';
 				$result.removeClass('text-info').addClass('text-danger').text(record.result);
 			}
 		}catch(e){
-			fail++;
-			record.result = '请求失败';
+			record.state = 'unknown';
+			paused = true;
+			record.result = '连接中断，请核实云端记录；继续时将跳过本行';
 			$result.removeClass('text-info').addClass('text-danger').text(record.result);
 		}
 	}
 
 	importing = false;
-	$('#excel-file').prop('disabled', false);
-	$('#confirm-import').prop('disabled', true);
-	layer.alert('全部添加完成，成功 ' + success + ' 个，失败 ' + fail + ' 个。', {
-		title: '导入结果',
-		icon: fail === 0 ? 1 : 0
-	}, function() {
-		window.location.href='/record/{$domainId}';
-	});
+	$('#excel-file,#export-results').prop('disabled', false);
+	updateImportControls();
 }
 </script>
 {/block}

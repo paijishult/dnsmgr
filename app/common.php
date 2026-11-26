@@ -128,8 +128,7 @@ function authcode($string, $operation = 'DECODE', $key = '', $expiry = 0)
 
 function random($length, $numeric = 0)
 {
-    $seed = base_convert(bin2hex(random_bytes(16)), 16, $numeric ? 10 : 35);
-    $seed = $numeric ? (str_replace('0', '', $seed).'012340567890') : ($seed.'zZ'.strtoupper($seed));
+    $seed = $numeric ? '0123456789' : '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
     $hash = '';
     $max = strlen($seed) - 1;
     for ($i = 0; $i < $length; $i++) {
@@ -191,7 +190,7 @@ function checkIfActive($string)
 
 function getSid()
 {
-    return md5(uniqid(mt_rand(), true) . microtime());
+    return bin2hex(random_bytes(16));
 }
 
 function isNullOrEmpty($str)
@@ -793,7 +792,7 @@ function parseWhoisDate($text)
 function checkTableExists($table)
 {
     $prefix = env('database.prefix', 'dnsmgr_');
-    $res = Db::query("SHOW TABLES LIKE '" . $prefix . $table . "'");
+    $res = Db::query('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$prefix . $table]);
     return !empty($res);
 }
 

@@ -12,6 +12,7 @@
     <div class="form-inline" style="margin:16px 0">
       <select class="form-control" id="opsKind" aria-label="任务类型"><option value="">所有类型</option><option value="batch">批量解析</option><option value="monitor">容灾监控</option><option value="schedule">定时切换</option><option value="optimize">优选IP</option><option value="order">证书签发</option><option value="deploy">证书部署</option></select>
       <input type="search" class="form-control" id="opsSearch" placeholder="筛选当前列表" aria-label="筛选当前列表">
+      <label class="checkbox-inline"><input type="checkbox" id="opsAttention"> 只看需处理项</label>
       <button type="button" class="btn btn-default" id="opsRefresh">刷新</button>
     </div>
     <form class="form-inline" id="watchForm" style="display:none;margin-bottom:16px">

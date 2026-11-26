@@ -16,9 +16,9 @@ class TaskLockService
         $this->name = 'dnsmgr:' . substr(hash('sha256', $database . ':' . $prefix . ':' . $resource), 0, 48);
     }
 
-    public function acquire(): void
+    public function acquire(int $timeout = 0): void
     {
-        $result = $this->connection->query('SELECT GET_LOCK(:task_lock, 0) AS acquired', ['task_lock' => $this->name], true);
+        $result = $this->connection->query('SELECT GET_LOCK(:task_lock, :timeout) AS acquired', ['task_lock' => $this->name, 'timeout' => max(0, $timeout)], true);
         if (!isset($result[0]['acquired']) || (int)$result[0]['acquired'] !== 1) {
             throw new \RuntimeException('任务正在处理中，请稍后再试', 102);
         }

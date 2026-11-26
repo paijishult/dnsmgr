@@ -58,13 +58,13 @@ class Audit extends BaseController
         $rows = $select->order('id', 'desc')->limit(50000)->select();
         $out = fopen('php://temp', 'r+');
         fwrite($out, "\xEF\xBB\xBF");
-        fputcsv($out, ['ID', '时间', '来源', '用户', 'API密钥', 'KeyID', 'IP', '操作', '对象', '请求', '结果', 'HTTP状态', '返回码', '返回信息', '耗时(ms)', '参数', 'User-Agent']);
+        fputcsv($out, ['ID', '时间', '来源', '用户', 'API密钥', 'KeyID', 'IP', '操作', '对象', '请求', '结果', 'HTTP状态', '返回码', '返回信息', '耗时(ms)', '参数', 'User-Agent'], escape: '');
         foreach ($rows as $row) {
             fputcsv($out, array_map([$this, 'csvCell'], [
                 $row['id'], $row['addtime'], $row['source'] === 'api' ? 'API' : '后台', $row['username'], $row['kname'], $row['keyid'], $row['ip'],
                 $row['name'], $row['target'], $row['method'] . ' ' . $row['path'], AuditHelper::resultName($row['result']), $row['status'],
                 $row['code'], $row['msg'], $row['duration'], $row['params'], $row['ua'],
-            ]));
+            ]), escape: '');
         }
         rewind($out);
         $csv = stream_get_contents($out);

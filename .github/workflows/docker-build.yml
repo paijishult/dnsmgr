@@ -115,6 +115,7 @@ jobs:
             sleep 2
           done
           test "$(docker inspect --format '{{.State.Health.Status}}' dnsmgr-smoke)" = healthy
+          test "$(docker exec dnsmgr-smoke stat -c '%a:%U:%G' /run/php-fpm.sock)" = '660:www:www'
           # Verify the web SAPI too; the probe exists only in this disposable container.
           probe="dnsmgr-runtime-${GITHUB_RUN_ID}.php"
           body_probe="dnsmgr-body-${GITHUB_RUN_ID}.php"
@@ -122,7 +123,7 @@ jobs:
           docker cp .github/docker/verify-runtime.php "dnsmgr-smoke:/app/www/public/$probe"
           curl --fail-with-body --silent --show-error --max-time 20 "http://127.0.0.1:18081/$probe" \
             | tee "$RUNNER_TEMP/dnsmgr-runtime.json"
-          jq --exit-status '.php == "8.3.36" and .sapi == "fpm-fcgi" and (.checks | index("application-signature") != null)' "$RUNNER_TEMP/dnsmgr-runtime.json"
+          jq --exit-status '.php == "8.5.13" and .sapi == "fpm-fcgi" and (.checks | index("application-signature") != null)' "$RUNNER_TEMP/dnsmgr-runtime.json"
           docker exec dnsmgr-smoke rm "/app/www/public/$probe"
           # A large request exercises nginx's writable client-body temporary directory.
           printf '%s\n' '<?php echo hash("sha256", file_get_contents("php://input"));' > "$RUNNER_TEMP/dnsmgr-body.php"

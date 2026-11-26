@@ -1,4 +1,3 @@
-DROP TABLE IF EXISTS `dnsmgr_config`;
 CREATE TABLE `dnsmgr_config` (
   `key` varchar(32) NOT NULL,
   `value` TEXT DEFAULT NULL,
@@ -11,7 +10,6 @@ INSERT INTO `dnsmgr_config` VALUES ('notice_wxtpl', '0');
 INSERT INTO `dnsmgr_config` VALUES ('mail_smtp', 'smtp.qq.com');
 INSERT INTO `dnsmgr_config` VALUES ('mail_port', '465');
 
-DROP TABLE IF EXISTS `dnsmgr_account`;
 CREATE TABLE `dnsmgr_account` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `type` varchar(20) NOT NULL,
@@ -22,7 +20,6 @@ CREATE TABLE `dnsmgr_account` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_domain`;
 CREATE TABLE `dnsmgr_domain` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `aid` int(11) unsigned NOT NULL,
@@ -45,7 +42,6 @@ CREATE TABLE `dnsmgr_domain` (
   KEY `cid` (`cid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_user`;
 CREATE TABLE `dnsmgr_user` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `username` varchar(64) NOT NULL,
@@ -62,7 +58,6 @@ CREATE TABLE `dnsmgr_user` (
   KEY `username` (`username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 AUTO_INCREMENT=1000;
 
-DROP TABLE IF EXISTS `dnsmgr_permission`;
 CREATE TABLE `dnsmgr_permission` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `uid` int(11) unsigned NOT NULL,
@@ -72,7 +67,6 @@ CREATE TABLE `dnsmgr_permission` (
   KEY `uid` (`uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_log`;
 CREATE TABLE `dnsmgr_log` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `uid` int(11) unsigned NOT NULL,
@@ -85,7 +79,6 @@ CREATE TABLE `dnsmgr_log` (
   KEY `domain` (`domain`(191))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_dmtask`;
 CREATE TABLE `dnsmgr_dmtask` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `did` int(11) unsigned NOT NULL,
@@ -116,7 +109,6 @@ CREATE TABLE `dnsmgr_dmtask` (
   KEY `did` (`did`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_dmlog`;
 CREATE TABLE `dnsmgr_dmlog` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `taskid` int(11) unsigned NOT NULL,
@@ -128,7 +120,6 @@ CREATE TABLE `dnsmgr_dmlog` (
   KEY `date` (`date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_optimizeip`;
 CREATE TABLE `dnsmgr_optimizeip` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `did` int(11) unsigned NOT NULL,
@@ -148,7 +139,6 @@ CREATE TABLE `dnsmgr_optimizeip` (
   KEY `did` (`did`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_cert_account`;
 CREATE TABLE `dnsmgr_cert_account` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `type` varchar(20) NOT NULL,
@@ -161,7 +151,6 @@ CREATE TABLE `dnsmgr_cert_account` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_cert_order`;
 CREATE TABLE `dnsmgr_cert_order` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `aid` int(11) unsigned NOT NULL,
@@ -189,7 +178,6 @@ CREATE TABLE `dnsmgr_cert_order` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_cert_domain`;
 CREATE TABLE `dnsmgr_cert_domain` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `oid` int(11) unsigned NOT NULL,
@@ -199,7 +187,6 @@ CREATE TABLE `dnsmgr_cert_domain` (
   KEY `oid` (`oid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_cert_deploy`;
 CREATE TABLE `dnsmgr_cert_deploy` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `aid` int(11) unsigned NOT NULL,
@@ -222,7 +209,6 @@ CREATE TABLE `dnsmgr_cert_deploy` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_cert_cname`;
 CREATE TABLE `dnsmgr_cert_cname` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `domain` varchar(255) NOT NULL,
@@ -233,7 +219,6 @@ CREATE TABLE `dnsmgr_cert_cname` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_sctask`;
 CREATE TABLE `dnsmgr_sctask` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `did` int(11) unsigned NOT NULL,
@@ -256,7 +241,6 @@ CREATE TABLE `dnsmgr_sctask` (
   KEY `did` (`did`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_domain_alias`;
 CREATE TABLE `dnsmgr_domain_alias` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `did` int(11) unsigned NOT NULL,
@@ -266,7 +250,6 @@ CREATE TABLE `dnsmgr_domain_alias` (
   KEY `name` (`name`(191))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_domain_category`;
 CREATE TABLE `dnsmgr_domain_category` (
   `id` int(11) unsigned NOT NULL auto_increment,
   `name` varchar(50) NOT NULL,
@@ -277,7 +260,6 @@ CREATE TABLE `dnsmgr_domain_category` (
   KEY `sort` (`sort`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_apikey`;
 CREATE TABLE `dnsmgr_apikey` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `uid` int(11) unsigned NOT NULL,
@@ -300,7 +282,6 @@ CREATE TABLE `dnsmgr_apikey` (
   KEY `uid` (`uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-DROP TABLE IF EXISTS `dnsmgr_audit`;
 CREATE TABLE `dnsmgr_audit` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `source` varchar(10) NOT NULL DEFAULT 'web',

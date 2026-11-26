@@ -43,7 +43,7 @@ try {
      if(!fs.existsSync(file)) {requests.push({missingAsset:p});return route.fulfill({status:404,body:''});}
      return route.fulfill({contentType:mime(p),body:fs.readFileSync(file)});
     }
-    requests.push({url:p,method:req.method(),csrf:req.headers()['x-csrf-token']||null});
+    requests.push({url:p,method:req.method(),label:new URLSearchParams(req.postData()||'').get('label'),csrf:req.headers()['x-csrf-token']||null});
     let data={code:0,msg:'fixture',total:1,rows:[row],data:[]};
     if(p==='/operations/data') {
      const panel=new URLSearchParams(req.postData()||'').get('panel');
@@ -59,7 +59,11 @@ try {
      data={code:0,rows:panels[panel]||[],heartbeat:'2026-10-25 12:00:00'};
     } else if(p==='/operations/op')data={code:0,msg:'操作成功'};
     else if(p.startsWith('/record/snapshot/'))data={code:0,msg:'快照创建成功',snapshot_id:901};
-    else if(p.startsWith('/record/history/data/'))data=req.postData()?.includes('snapshotid=')?{code:0,data:[row]}:{total:1,rows:[{id:901,label:'手动快照',record_count:1,addtime:'2026-10-20 10:00:00'}]};
+    else if(p.startsWith('/record/history/data/')) {
+     const post=new URLSearchParams(req.postData()||'');
+     data=post.has('compare_from')?{code:0,data:{added:[row],removed:[],added_count:1,removed_count:0}}
+       :post.has('snapshotid')?{code:0,data:[row]}:{total:2,rows:[901,900].map(id=>({id,label:'手动快照',record_count:1,addtime:'2026-10-20 10:00:00'}))};
+    }
     else if(p==='/system/qqbotbind')data={code:0,data:{message:'绑定 '+ 'f'.repeat(24)}};
     else if(p==='/batch/details')data={code:0,task,results:[{index:0,success:true},{index:1,success:false,message:task.error}]};
     else if(p==='/batch/enqueue')data={code:0,msg:'已加入后台任务',id:1};
@@ -129,6 +133,14 @@ try {
     await page.locator('select[name=aid]').selectOption('2');
     await page.locator('input[name=domain]').waitFor({state:'visible'});
    });
+   if(entry.name==='cert/deploy_form')await check('multi-domain deployment field serializes existing format',async()=>{
+    await page.locator('select[name=aid]').selectOption('5');
+    const input=page.getByRole('textbox',{name:'CDN域名'});
+    await input.fill('A.example.com, b.example.com，a.example.com'); await input.press('Enter');
+    if(await page.locator('.domain-tag').count()!==2)throw new Error('domain tokens were lost or duplicated');
+    await page.locator('.domain-tag-remove').first().click();
+    if(await page.evaluate(()=>document.querySelector('#app').__vue__.config.domain)!=='b.example.com')throw new Error('serialized config differs');
+   });
    if(entry.name==='cert/deploy_form')await check('TLS verification settings',async()=>{
     await page.locator('#accountform input[type=checkbox]').last().check();
     await page.locator('#verify-host').waitFor({state:'visible'});
@@ -136,11 +148,11 @@ try {
    if(entry.name==='cert/deploy_form')await check('EasyPanel target switching and SamWaf ID',async()=>{
     await page.locator('select[name=aid]').selectOption('3');
     await page.locator('input[name=target][value="0"]').waitFor({state:'visible'});
-    await page.locator('input[name=name]').waitFor({state:'visible'});
+    await page.locator('textarea[name=name]').waitFor({state:'visible'});
     await page.locator('input[name=type][value="1"]').check();
     await page.locator('textarea[name=domains]').waitFor({state:'visible'});
     await page.locator('input[name=target][value="1"]').check();
-    for(const selector of ['input[name=name]', 'input[name=type]', 'textarea[name=domains]']) {
+    for(const selector of ['textarea[name=name]', 'input[name=type]', 'textarea[name=domains]']) {
      if(await page.locator(selector).first().isVisible())throw new Error('website fields remain visible for the panel');
     }
     await page.locator('select[name=aid]').selectOption('4');
@@ -196,13 +208,55 @@ try {
     const last=page.locator('.sidebar-menu > li').last();
     if(await last.locator('a[href="/batch"] span').innerText()!=='批量任务')throw new Error('batch entry is not last or label is long');
    });
+   if(entry.name==='domain/record_import')await check('Excel preview, options, pause, resume and workbook report',async()=>{
+    const template=page.waitForEvent('download'); await page.click('#import-template');
+    if(!(await template).suggestedFilename().endsWith('.xlsx'))throw new Error('Excel template missing');
+    const bytes=await page.evaluate(()=>{
+     const book=XLSX.utils.book_new(), headers=['主机记录','记录类型','线路类型','记录值','TTL'];
+     const record=['www','A','默认','192.0.2.1',600];
+     XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([headers]),'说明');
+     XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([headers,record,record,
+      ['api','A','不存在的线路','192.0.2.2',600],['bad','A','默认','192.0.2.3','60s'],
+      ['mail','A','默认','192.0.2.4',600]]),'迁移');
+     return Array.from(new Uint8Array(XLSX.write(book,{bookType:'xlsx',type:'array'})));
+    });
+    await page.locator('#excel-file').setInputFiles({name:'records.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(bytes)});
+    await page.locator('#import-sheet').selectOption('迁移');
+    await page.check('#strict-lines');await page.check('#skip-duplicates');
+    await page.locator('#record-count').filter({hasText:'待添加 2'}).waitFor();
+    const submitted=[];let release;
+    const firstRequest=new Promise(resolve=>release=resolve);
+    await page.route('**/record/add/*',async route=>{
+     submitted.push(new URLSearchParams(route.request().postData()).get('name'));
+     if(submitted.length===1)await firstRequest;
+     await route.fulfill({json:{code:0}});
+    });
+    await page.click('#confirm-import'); await page.click('#pause-import');release();
+    await page.locator('#record-count').filter({hasText:'待添加 1 · 成功 1'}).waitFor();
+    await page.click('#confirm-import');await page.locator('#record-count').filter({hasText:'成功 2'}).waitFor();
+    if(submitted.join(',')!=='www,mail')throw new Error('skipped or completed rows were submitted');
+    const exported=page.waitForEvent('download'); await page.click('#export-results');
+    const result=await exported;
+    const data=Array.from(fs.readFileSync(await result.path()));
+    const rows=await page.evaluate(data=>{const book=XLSX.read(new Uint8Array(data),{type:'array'});return XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);},data);
+    if(rows.length!==5||rows[1]['行号']!==3||!rows[1]['处理结果'].includes('重复')||rows[4]['处理结果']!=='添加成功')throw new Error('report lost original row/result');
+   });
    if(entry.name==='domain/history')await check('snapshot saved location feedback',async()=>{
-    await page.locator('#createSnapshot').click();await page.locator('#historyMessage').filter({hasText:'快照 #901 已保存'}).waitFor();
+    await page.fill('#snapshotLabel','变更前'); await page.locator('#createSnapshot').click();await page.locator('#historyMessage').filter({hasText:'快照 #901 已保存'}).waitFor();
     if(!await page.locator('#snapshotList #historyMessage').isVisible())throw new Error('saved location feedback is not in the snapshot panel');
     await page.locator('.snapshot-view[data-id="901"]').waitFor();
     await page.screenshot({path:path.join(reportDir,'snapshot-saved-'+width+'.png'),fullPage:false});
-    await page.locator('.snapshot-open-saved').click();await page.locator('#detailModal').waitFor({state:'visible'});await page.locator('#detailModal [data-dismiss="modal"]').first().click();await page.locator('#detailModal').waitFor({state:'hidden'});
-    if(!requests.some(r=>r.url==='/record/snapshot/1'&&r.method==='POST'&&r.csrf))throw new Error('snapshot save missing POST/token');
+    await page.locator('.snapshot-open-saved').click();await page.locator('#detailModal').waitFor({state:'visible'});
+    await page.fill('#snapshotFilter','missing');await page.locator('#snapshotPage').filter({hasText:'0 条'}).waitFor();
+    const snapshot=page.waitForEvent('download');await page.click('#downloadSnapshot');
+    const exported=JSON.parse(fs.readFileSync(await (await snapshot).path(),'utf8'));
+    if(exported.records.length!==1 || exported.snapshot_id!==901)throw new Error('filtered rows leaked into complete export');
+    await page.click('#setCompareBase');await page.locator('#detailModal').waitFor({state:'hidden'});
+    await page.click('.snapshot-view[data-id="900"]');await page.click('#compareSnapshots');
+    await page.locator('#detailTitle').filter({hasText:'快照 #901 → #900'}).waitFor();
+    if(!await page.locator('#previewExpiry').innerText().then(t=>t.includes('新增 1 条')))throw new Error('missing comparison totals');
+    await page.locator('#detailModal [data-dismiss="modal"]').first().click();await page.locator('#detailModal').waitFor({state:'hidden'});
+    if(!requests.some(r=>r.url==='/record/snapshot/1'&&r.method==='POST'&&r.csrf&&r.label==='变更前'))throw new Error('snapshot save missing POST/token');
    });
    if(entry.name==='domain/history')await check('review token consumed once',async()=>{
     await page.locator('#recordLines').fill('www 192.0.2.1');await page.locator('#previewButton').click();
@@ -214,8 +268,8 @@ try {
    });
    if(entry.name==='operations/index')await check('operations tabs, actions and escaped provider data',async()=>{
     await page.locator('#opsTable tbody tr').first().waitFor();
-    await page.locator('#opsTable button').filter({hasText:'停用'}).click();
-    await page.waitForResponse(r=>new URL(r.url()).pathname==='/operations/data');
+    const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==='/operations/data');
+    await page.locator('#opsTable button').filter({hasText:'停用'}).click();await refreshed;
     for(const tab of ['conflicts','matrix','drift','credentials','notifications']) {
      const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/operations/data');
      await page.locator('[data-panel="'+tab+'"]').click();await response;
@@ -229,7 +283,9 @@ try {
       await page.locator('#opsTable button').filter({hasText:'设置'}).click();await page.locator('#credentialModal').waitFor({state:'visible'});
       await page.locator('#credentialDays').fill('120');await page.locator('#credentialForm button[type=submit]').click();await page.locator('#credentialModal').waitFor({state:'hidden'});
      }
-     if(tab==='notifications') {await page.locator('#opsTable button').filter({hasText:'重试'}).click();await page.waitForTimeout(50);}
+     if(tab==='notifications') {
+      await page.check('#opsAttention');await page.locator('#opsTable td').filter({hasText:'重试耗尽'}).waitFor();
+      await page.uncheck('#opsAttention');await page.locator('#opsTable button').filter({hasText:'重试'}).click();await page.waitForTimeout(50);}
     }
     if(await page.locator('#opsTable img[onerror]').count())throw new Error('provider output rendered as HTML');
     if(!requests.some(r=>r.url==='/operations/op'&&r.method==='POST'&&r.csrf))throw new Error('operations missing native CSRF token');

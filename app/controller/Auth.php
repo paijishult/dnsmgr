@@ -134,7 +134,8 @@ class Auth extends BaseController
         if (md5(config_get('sys_key') . $domain . $timestamp . $token . config_get('sys_key')) !== $sign) {
             return $this->alert('error', '签名错误');
         }
-        if ($token != cache('quicklogin_' . $domain)) {
+        $cachedToken = cache('quicklogin_' . $domain);
+        if (!is_string($cachedToken) || !is_string($token) || !hash_equals($cachedToken, $token)) {
             return $this->alert('error', 'Token无效');
         }
         $row = Db::name('domain')->where('name', $domain)->find();

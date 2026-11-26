@@ -35,35 +35,48 @@ class kangleadmin implements DeployInterface
     {
         $target = (string)($config['target'] ?? '0');
         if (!in_array($target, ['0', '1'], true)) throw new Exception('部署对象无效');
-        if ($target === '0' && empty($config['name'])) throw new Exception('网站用户名不能为空');
-        $this->login();
-        $this->log('登录成功');
-
-        // target==1 为面板对象；旧版网站任务（type=0/1）无 target 字段，默认走网站分支
         if ($target === '1') {
+            $this->login();
             $this->deployPanel($fullchain, $privatekey);
-            $this->log("EasyPanel面板本身的证书部署成功");
+            $this->log('EasyPanel面板本身的证书部署成功');
             return;
         }
 
-        $this->loginVhost($config['name']);
+        $sites = $this->lines($config['name'] ?? '');
+        if (!$sites) throw new Exception('网站用户名不能为空');
+        $domains = ($config['type'] ?? '0') == '1' ? $this->lines($config['domains'] ?? '') : [null];
+        if (!$domains) throw new Exception('没有要部署的域名');
+        $multiple = count($sites) > 1;
+        if ($multiple && count($sites) * count($domains) > 500) throw new Exception('多网站任务最多支持500个网站与域名组合，请拆分任务');
 
-        if (($config['type'] ?? '0') == '1') {
-            $targets = [];
-            foreach (explode("\n", (string)($config['domains'] ?? '')) as $domain) {
-                $domain = trim($domain);
-                if ($domain !== '') $targets[$domain] = $domain;
+        $targets = [];
+        foreach ($sites as $site) {
+            foreach ($domains as $domain) {
+                // Keep the existing single-site domain receipt keys for in-flight retries.
+                $id = $multiple ? rawurlencode($site).' / '.($domain ?? '账号级SSL') : ($domain ?? $site);
+                $targets[$id] = [$site, $domain];
             }
-            \app\lib\DeploymentTargets::run($fullchain, $targets, $info, function ($domain) use ($fullchain, $privatekey) {
-                $this->deployDomain($domain, $fullchain, $privatekey);
-                $this->log("域名 {$domain} 证书部署成功");
-            }, $config['_checkpoint'] ?? null, $config['_redact_error'] ?? function ($text) use ($privatekey) {
-                return \app\lib\SensitiveLog::filter($text, [$this->cookie, $this->skey, $privatekey]);
-            });
-        } else {
-            $this->deployAccount($fullchain, $privatekey);
-            $this->log("账号级SSL证书部署成功");
         }
+        $activeSite = null;
+        \app\lib\DeploymentTargets::run($fullchain, $targets, $info, function ($target) use (&$activeSite, $fullchain, $privatekey) {
+            [$site, $domain] = $target;
+            if ($activeSite !== $site) {
+                $this->login();
+                $this->loginVhost($site);
+                $activeSite = $site;
+            }
+            if ($domain === null) $this->deployAccount($fullchain, $privatekey);
+            else $this->deployDomain($domain, $fullchain, $privatekey);
+            $this->log('网站 '.$site.' '.($domain ?? '账号级SSL').' 证书部署成功');
+        }, $config['_checkpoint'] ?? null, $config['_redact_error'] ?? function ($text) use ($privatekey) {
+            return \app\lib\SensitiveLog::filter($text, [$this->cookie, $this->skey, $privatekey]);
+        });
+    }
+
+    private function lines(string $value): array
+    {
+        $lines = array_map('trim', preg_split('/\R/', $value));
+        return array_values(array_unique(array_filter($lines, static fn($line) => $line !== '')));
     }
 
     private function deployDomain($domain, $fullchain, $privatekey)
@@ -172,7 +185,7 @@ class kangleadmin implements DeployInterface
 
     private function loginVhost($name)
     {
-        $url = $this->url . $this->path . '/index.php?c=vhost&a=impLogin&name=' . $name;
+        $url = $this->url . $this->path . '/index.php?c=vhost&a=impLogin&name=' . rawurlencode($name);
         $response = http_request($url, null, null, $this->cookie, null, $this->proxy);
         if ($response['code'] == 302) {
             http_request($this->url . '/vhost/', null, null, $this->cookie, null, $this->proxy);

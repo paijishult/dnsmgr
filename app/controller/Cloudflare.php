@@ -394,11 +394,7 @@ class Cloudflare extends BaseController
             }
 
             // 查询域名信息
-            $domainRow = Db::name('domain')->alias('A')
-                ->join('account B', 'A.aid = B.id')
-                ->where('A.id', $domainId)
-                ->field('A.*, B.type, B.config account_config')
-                ->find();
+            $domainRow = Db::name('domain')->field('aid,name,thirdid')->where('id', $domainId)->find();
 
             if (!$domainRow || !checkPermission(0, $domainRow['name'])) {
                 throw new Exception('域名不存在');
@@ -409,18 +405,7 @@ class Cloudflare extends BaseController
             
             if (empty($recordLine)) {
                 // 缓存中没有，需要从 DNS 提供商获取
-                $config = json_decode($domainRow['account_config'] ?? '', true);
-                if (!is_array($config)) {
-                    $config = [];
-                }
-
-                $dnsModel = \app\lib\DnsHelper::getModel(
-                    intval($domainRow['aid']),
-                    $domainRow['name'],
-                    $domainRow['thirdid'],
-                    $domainRow['type'],
-                    $config
-                );
+                $dnsModel = \app\lib\DnsHelper::getModel($domainRow['aid'], $domainRow['name'], $domainRow['thirdid']);
 
                 if ($dnsModel && method_exists($dnsModel, 'getRecordLine')) {
                     $recordLine = $dnsModel->getRecordLine();

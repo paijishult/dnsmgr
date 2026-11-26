@@ -3,11 +3,12 @@ FROM alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2
 # Setup document root
 WORKDIR /app/www
 
-ARG PHP_APK_VERSION=8.3.36-r0
-ARG SWOOLE_APK_VERSION=6.2.2-r0
+ARG PHP_APK_VERSION=8.5.13-r0
+ARG SWOOLE_VERSION=6.2.6
+ARG SWOOLE_SHA256=5f9e31ae884013932890560db8242d39fc00f586fe642c54e9b76aba6833f013
 ARG SSH2_APK_VERSION=1.5.0-r0
-ARG NGINX_APK_VERSION=1.31.9-r1
-ENV PHP_INI_DIR=/etc/php83
+ARG NGINX_APK_VERSION=1.31.10-r1
+ENV PHP_INI_DIR=/etc/php85
 
 RUN set -eux; \
     apk add --no-cache \
@@ -16,38 +17,37 @@ RUN set -eux; \
       ca-certificates \
       openssl \
       supervisor \
-      php83=${PHP_APK_VERSION} \
-      php83-fpm=${PHP_APK_VERSION} \
-      php83-ctype=${PHP_APK_VERSION} \
-      php83-curl=${PHP_APK_VERSION} \
-      php83-dom=${PHP_APK_VERSION} \
-      php83-fileinfo=${PHP_APK_VERSION} \
-      php83-ftp=${PHP_APK_VERSION} \
-      php83-gd=${PHP_APK_VERSION} \
-      php83-gettext=${PHP_APK_VERSION} \
-      php83-iconv=${PHP_APK_VERSION} \
-      php83-intl=${PHP_APK_VERSION} \
-      php83-mbstring=${PHP_APK_VERSION} \
-      php83-mysqli=${PHP_APK_VERSION} \
-      php83-opcache=${PHP_APK_VERSION} \
-      php83-openssl=${PHP_APK_VERSION} \
-      php83-pcntl=${PHP_APK_VERSION} \
-      php83-pdo=${PHP_APK_VERSION} \
-      php83-pdo_mysql=${PHP_APK_VERSION} \
-      php83-pdo_sqlite=${PHP_APK_VERSION} \
-      php83-phar=${PHP_APK_VERSION} \
-      php83-posix=${PHP_APK_VERSION} \
-      php83-session=${PHP_APK_VERSION} \
-      php83-simplexml=${PHP_APK_VERSION} \
-      php83-sockets=${PHP_APK_VERSION} \
-      php83-sodium=${PHP_APK_VERSION} \
-      php83-tokenizer=${PHP_APK_VERSION} \
-      php83-xml=${PHP_APK_VERSION} \
-      php83-xmlreader=${PHP_APK_VERSION} \
-      php83-xmlwriter=${PHP_APK_VERSION} \
-      php83-zip=${PHP_APK_VERSION} \
-      php83-pecl-swoole=${SWOOLE_APK_VERSION} \
-      php83-pecl-ssh2=${SSH2_APK_VERSION}; \
+      php85=${PHP_APK_VERSION} \
+      php85-fpm=${PHP_APK_VERSION} \
+      php85-ctype=${PHP_APK_VERSION} \
+      php85-curl=${PHP_APK_VERSION} \
+      php85-dom=${PHP_APK_VERSION} \
+      php85-fileinfo=${PHP_APK_VERSION} \
+      php85-ftp=${PHP_APK_VERSION} \
+      php85-gd=${PHP_APK_VERSION} \
+      php85-gettext=${PHP_APK_VERSION} \
+      php85-iconv=${PHP_APK_VERSION} \
+      php85-intl=${PHP_APK_VERSION} \
+      php85-mbstring=${PHP_APK_VERSION} \
+      php85-mysqli=${PHP_APK_VERSION} \
+      php85-openssl=${PHP_APK_VERSION} \
+      php85-pcntl=${PHP_APK_VERSION} \
+      php85-pdo=${PHP_APK_VERSION} \
+      php85-pdo_mysql=${PHP_APK_VERSION} \
+      php85-pdo_sqlite=${PHP_APK_VERSION} \
+      php85-phar=${PHP_APK_VERSION} \
+      php85-posix=${PHP_APK_VERSION} \
+      php85-session=${PHP_APK_VERSION} \
+      php85-simplexml=${PHP_APK_VERSION} \
+      php85-sockets=${PHP_APK_VERSION} \
+      php85-sodium=${PHP_APK_VERSION} \
+      php85-tokenizer=${PHP_APK_VERSION} \
+      php85-xml=${PHP_APK_VERSION} \
+      php85-xmlreader=${PHP_APK_VERSION} \
+      php85-xmlwriter=${PHP_APK_VERSION} \
+      php85-zip=${PHP_APK_VERSION} \
+      php85-pecl-brotli \
+      php85-pecl-ssh2=${SSH2_APK_VERSION}; \
     curl --fail --silent --show-error --location --retry 3 \
       https://nginx.org/keys/nginx_signing.rsa.pub -o /tmp/nginx_signing.rsa.pub; \
     printf '%s  %s\n' \
@@ -56,10 +56,50 @@ RUN set -eux; \
     mv /tmp/nginx_signing.rsa.pub /etc/apk/keys/; \
     printf '%s\n' '@nginx https://nginx.org/packages/mainline/alpine/v3.24/main' >> /etc/apk/repositories; \
     apk add --no-cache "nginx@nginx=${NGINX_APK_VERSION}"; \
-    ln -sf /usr/bin/php83 /usr/local/bin/php; \
-    php --ri swoole; \
+    ln -sf /usr/bin/php85 /usr/local/bin/php; \
     php --version; \
     rm -rf /var/cache/apk/* /tmp/*
+
+# Default Docker seccomp blocks io_uring during hooked timer/file operations.
+RUN set -eux; \
+    apk add --no-cache --virtual .swoole-build-deps \
+      php85-dev=${PHP_APK_VERSION} \
+      autoconf \
+      build-base \
+      pax-utils nghttp2-dev linux-headers \
+      pkgconf \
+      pcre2-dev \
+      openssl-dev \
+      curl-dev \
+      c-ares-dev \
+      brotli-dev \
+      zstd-dev \
+      zlib-dev; \
+    curl -fsSL --retry 3 "https://pecl.php.net/get/swoole-${SWOOLE_VERSION}.tgz" -o /tmp/swoole.tgz; \
+    echo "${SWOOLE_SHA256}  /tmp/swoole.tgz" | sha256sum -c -; \
+    mkdir -p /usr/src/swoole; \
+    tar -xzf /tmp/swoole.tgz -C /usr/src/swoole --strip-components=1; \
+    cd /usr/src/swoole; \
+    phpize85; \
+    ./configure \
+      --with-php-config=/usr/bin/php-config85 \
+      --disable-iouring --with-openssl-dir=/usr --with-nghttp2-dir=/usr \
+      --enable-sockets \
+      --enable-mysqlnd \
+      --enable-swoole-curl \
+      --enable-cares \
+      --enable-brotli \
+      --enable-zstd; \
+    make -j2; \
+    make install; \
+    strip --strip-unneeded /usr/lib/php85/modules/swoole.so; \
+    echo 'extension=swoole' > ${PHP_INI_DIR}/conf.d/50_swoole.ini; \
+    runDeps="$(scanelf --needed --nobanner --format '%n#p' /usr/lib/php85/modules/swoole.so | tr ',' '\n' | sort -u | awk '{ print "so:" $1 }')"; \
+    apk add --no-cache --virtual .swoole-rundeps $runDeps; \
+    cd /; \
+    apk del --no-cache .swoole-build-deps; \
+    rm -rf /usr/src/swoole /tmp/swoole.tgz /var/cache/apk/* /tmp/*; \
+    php --ri swoole
 
 # Remove default server definition
 RUN rm -f /etc/nginx/http.d/default.conf /etc/nginx/conf.d/default.conf

@@ -4,6 +4,16 @@ namespace think\facade {
     class Cache { public static array $rows=[]; public static function get($k){return self::$rows[$k]??null;} public static function set($k,$v,...$a){self::$rows[$k]=$v;return true;} public static function delete($k){unset(self::$rows[$k]);return true;} }
 }
 namespace app\lib\client {
+    class BaiduCloud {
+        public static array $zones = [];
+        public static $filter;
+        public function __construct(...$args) {}
+        public function request($method, $path, $query, $params) {
+            if ($method === 'POST') return true;
+            self::$filter = $query['name'];
+            return ['zones'=>self::$zones];
+        }
+    }
     class AWS {
         public function __construct(...$a){}
         public function requestXmlN($method,$path,$params){
@@ -34,7 +44,7 @@ namespace app\lib\client {
 }
 namespace {
 $root=dirname(__DIR__);
-foreach(['lib/AtomicDns','lib/ProviderReadRetry','lib/DnsInterface','lib/DnsHelper','lib/RecordGuard','lib/AutomaticDnsTarget','lib/GuardedDns','service/DnsChangeService','lib/dns/powerdns','lib/dns/aws','lib/dns/cloudflare','lib/dns/dnsla'] as $file)require "$root/app/$file.php";
+foreach(['lib/AtomicDns','lib/ProviderReadRetry','lib/DnsInterface','lib/DnsHelper','lib/RecordGuard','lib/AutomaticDnsTarget','lib/GuardedDns','service/DnsChangeService','lib/dns/baidu','lib/dns/powerdns','lib/dns/aws','lib/dns/cloudflare','lib/dns/dnsla'] as $file)require "$root/app/$file.php";
 class ProofConnection { public function name($t){return new ProofQuery($t);}public function startTrans(){}public function commit(){}public function rollback(){} }
 class ProofQuery {
     private array $conditions=[];
@@ -109,8 +119,19 @@ $GLOBALS['aws_sets']=[['Name'=>'www.example.com.','Type'=>'A','AliasTarget'=>['D
 show('aws_add_over_alias',['visible_before'=>count($before),'success'=>$ok,'alias_survives'=>isset($GLOBALS['aws_sets'][0]['AliasTarget']),'after'=>$GLOBALS['aws_sets']]);unset($guard);
 $GLOBALS['aws_sets']=[awsSet()];$GLOBALS['aws_reject']='bad.example.com.';$dns=awsModel();$guard=new \app\lib\GuardedDns($dns,$domain);$id=$guard->records()[0]['RecordId'];$ok=$guard->updateDomainRecord($id,'bad','A','192.0.2.1');
 show('aws_move_rejected',['success'=>$ok,'remaining_records'=>count($GLOBALS['aws_sets']),'error'=>$guard->getError()]);unset($guard);unset($GLOBALS['aws_reject']);
+function getSid(){return 'fixture-operation-id';}
+$baidu = new \app\lib\dns\baidu(['AccessKeyId'=>'fixture','SecretAccessKey'=>'fixture','domain'=>null,'domainid'=>null]);
+\app\lib\client\BaiduCloud::$zones = [['id'=>10,'name'=>'other.example.'],['id'=>11,'name'=>'new.example.']];
+contractCheck($baidu->addDomain('new.example') === ['id'=>11,'name'=>'new.example'] && \app\lib\client\BaiduCloud::$filter === 'new.example', 'Baidu creation matches the requested zone even when it is not first');
+contractCheck($baidu->addDomain('missing.example') === false, 'A missing created zone cannot bind a different domain');
 $GLOBALS['cf_record']=['id'=>'cf1','name'=>'www.example.com','type'=>'A','content'=>'192.0.2.1','proxied'=>false,'ttl'=>600,'comment'=>null,'modified_on'=>'now'];
 $dns=new \app\lib\dns\cloudflare(['email'=>'fixture','apikey'=>'fixture','auth'=>1,'domain'=>'example.com','domainid'=>'zone']);
+$original = $GLOBALS['cf_record'];
+$dns->addDomainRecord('@','CAA','0   issue "issuer.example; account=abc"');
+contractCheck($GLOBALS['cf_record']['data'] === ['flags'=>0,'tag'=>'issue','value'=>'issuer.example; account=abc'], 'CAA parameters survive whitespace and quoted spaces');
+contractCheck($dns->updateDomainRecord('cf1','sip','SRV','10  20 443 srv.example.') && $GLOBALS['cf_record']['data'] === ['priority'=>10,'weight'=>20,'port'=>443,'target'=>'srv.example.'], 'SRV numbers and repeated spaces round-trip');
+contractCheck($dns->addDomainRecord('sip','SRV','10 20') === false, 'Malformed SRV does not send a partial request');
+$GLOBALS['cf_record'] = $original;
 $dns->setDomainRecordStatus('cf1','0');$afterPause=$GLOBALS['cf_record']['name'];$dns->setDomainRecordStatus('cf1','1');show('cloudflare_resume',['after_pause'=>$afterPause,'after_resume'=>$GLOBALS['cf_record']['name'],'listed_status'=>$dns->getDomainRecords()['list'][0]['Status']]);
 $GLOBALS['cf_record']['name']='example.com';$change=new \app\service\DnsChangeService();$plan=$change->preview($domain,$dns,[['action'=>'status','recordid'=>'cf1','status'=>'0']],'actor');$result=$change->apply($domain,$dns,$plan['token'],'actor');show('cloudflare_apex_preview_pause',['complete'=>$result['complete'],'results'=>$result['results'],'actual_name'=>$GLOBALS['cf_record']['name'],'listed_name'=>$dns->getDomainRecords()['list'][0]['Name']]);
 $GLOBALS['power_sets']=[['name'=>'www.example.com.','type'=>'A','ttl'=>600,'records'=>[['content'=>'192.0.2.1','disabled'=>false]],'comments'=>[]]];$dns=new \app\lib\dns\powerdns(['ip'=>'192.0.2.10','port'=>8081,'apikey'=>'fixture','domain'=>'example.com','domainid'=>'example.com.']);

@@ -90,7 +90,7 @@ class CheckUtils
         } catch (\Throwable $e) {
             $status = false;
             $errmsg = 'HTTP检测失败：' . $e->getMessage();
-        } finally { curl_close($handle); }
+        }
 
         $usetime = round((microtime(true) - $start) * 1000);
         return ['status' => $status, 'errmsg' => $errmsg, 'usetime' => $usetime];

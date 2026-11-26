@@ -593,7 +593,7 @@ class CloudflareEnhanceService
         return '';
     }
 
-    private function throwActionError(string $action, Exception $e, string $permissionHint = ''): void
+    private function throwActionError(string $action, Exception $e, string $permissionHint = ''): never
     {
         $status = intval($e->getCode());
         $message = trim($e->getMessage());

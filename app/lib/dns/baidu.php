@@ -207,12 +207,16 @@ class baidu implements DnsInterface
     }
 
     //获取域名概览信息
-    public function getDomainInfo()
+    public function getDomainInfo($domain = null)
     {
-        $res = $this->getDomainList($this->domain);
-        if ($res && !empty($res['list'])) {
-            return $res['list'][0];
+        $domain = rtrim((string)($domain ?? $this->domain), '.');
+        if ($domain === '') return false;
+        $result = $this->getDomainList($domain);
+        if ($result === false) return false;
+        foreach ($result['list'] as $row) {
+            if (strcasecmp($row['Domain'], $domain) === 0) return $row;
         }
+        $this->setError('未找到与请求名称匹配的域名');
         return false;
     }
 

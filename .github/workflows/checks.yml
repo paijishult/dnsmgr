@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4']
+        php: ['8.2', '8.3', '8.4', '8.5']
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -150,5 +150,6 @@ jobs:
           TEST_MYSQL_PASSWORD: integration-only
         run: |
           php tests/tasks_mysql_integration_test.php
+          php tests/install_mysql_test.php
           php tests/legacy_migration_mysql_test.php
           php tests/reliability_schema_mysql_test.php

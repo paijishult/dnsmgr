@@ -6,8 +6,8 @@ if (PHP_SAPI !== 'cli') {
 }
 
 try {
-    if (PHP_VERSION_ID !== 80336) {
-        throw new RuntimeException('Expected PHP 8.3.36, got ' . PHP_VERSION);
+    if (PHP_VERSION_ID !== 80513) {
+        throw new RuntimeException('Expected PHP 8.5.13, got ' . PHP_VERSION);
     }
     $extensions = [
         'ctype', 'curl', 'dom', 'fileinfo', 'ftp', 'gd', 'gettext', 'iconv',
@@ -21,7 +21,7 @@ try {
             throw new RuntimeException('Missing extension: ' . $extension);
         }
     }
-    if (phpversion('swoole') !== '6.2.2' || phpversion('ssh2') !== '1.5.0') {
+    if (phpversion('swoole') !== '6.2.6' || phpversion('ssh2') !== '1.5.0') {
         throw new RuntimeException('Unexpected Swoole/SSH2 extension version');
     }
 
@@ -78,13 +78,17 @@ try {
         }
         Co::set(['hook_flags' => SWOOLE_HOOK_ALL]);
         $received = null;
-        Swoole\Coroutine\run(static function () use (&$received): void {
+        $probeFile = tempnam(sys_get_temp_dir(), 'dns-coroutine-');
+        Swoole\Coroutine\run(static function () use (&$received, $probeFile): void {
             $channel = new Swoole\Coroutine\Channel(1);
-            Swoole\Coroutine::create(static function () use ($channel): void {
-                $channel->push('runtime-ok');
+            Swoole\Coroutine::create(static function () use ($channel, $probeFile): void {
+                usleep(1000);
+                file_put_contents($probeFile, 'runtime-ok');
+                $channel->push(file_get_contents($probeFile));
             });
             $received = $channel->pop(2);
         });
+        unlink($probeFile);
         if ($received !== 'runtime-ok') {
             throw new RuntimeException('Swoole coroutine channel failed');
         }

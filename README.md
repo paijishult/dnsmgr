@@ -24,6 +24,9 @@
 
 ## 本次更新
 
+> **2026-11-26 · 安全更新与运维改进**
+> 容器升级至 PHP 8.5.13、NGINX 1.31.10 和 Swoole 6.2.6。新增 Excel 导入预检与续跑、历史快照比较和下载、Kangle 多网站部署及容灾进程心跳告警。详见[本轮审计、14 项功能和验证结果](docs/changes-2026-11-26.md)。
+
 > **2026-10-29 · 上游同步与部署修复**
 > 加入 ALIAS 解析支持、SamWaf 部署及 EasyPanel 面板证书部署；修复 Kangle 部分失败误报成功、Cookie 日志泄露、Cloudflare 批量 TXT 目标串用和特殊记录 ID 复制失败。详见[检查与同步记录](docs/changes-2026-10-29.md)。
 
@@ -128,7 +131,7 @@ flowchart LR
 
 本分支镜像：`ghcr.io/paijishult/dnsmgr`，提供 `latest` 与 `sha-<提交前7位>` 标签。
 
-容器使用 Alpine 3.24 稳定版的官方 PHP `8.3.36-r0` 包，保留 Sodium、SQLite 和 XML 等扩展；发布前会在 amd64、arm64 上分别验证 CLI 与 PHP-FPM 的版本和运行能力。
+容器使用 Alpine 3.24 稳定版的官方 PHP `8.5.13-r0` 包与 NGINX 官方主线 `1.31.10-r1` 包，保留 Sodium、SQLite 和 XML 等扩展；发布前会在 amd64、arm64 上分别验证 CLI 与 PHP-FPM 的版本和运行能力。
 
 ```bash
 docker run -d \

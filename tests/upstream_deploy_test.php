@@ -54,6 +54,19 @@ namespace {
         upCheck(!$GLOBALS['up_targets'], 'Empty single-domain tasks cannot fall through to account deployment');
     }
     $model = \app\lib\DeployHelper::getModel2('kangleadmin', $account); $info = []; $GLOBALS['up_targets'] = [];
+    $multi = ['name'=>"alpha\nbeta & ops\nalpha",'type'=>'1','domains'=>"good.example.com\nbad.example.com"];
+    $GLOBALS['up_fail'] = true;
+    upFails(function () use ($model, $multi, $certificate, $privatekey, &$info) { $model->deploy($certificate, $privatekey, $multi, $info); });
+    upCheck(count($info['_targets']) === 4 && array_column($info['_targets'], 'status') === ['success','failed','success','failed'], 'Each site/domain has its own receipt');
+    $GLOBALS['up_fail'] = false; $GLOBALS['up_requests'] = $GLOBALS['up_targets'] = [];
+    $model->deploy($certificate, $privatekey, $multi, $info);
+    $logins = [];
+    foreach ($GLOBALS['up_requests'] as $req) {
+        parse_str(parse_url($req['url'], PHP_URL_QUERY) ?? '', $query);
+        if (($query['a'] ?? '') === 'impLogin') $logins[] = $query['name'];
+    }
+    upCheck($logins === ['alpha','beta & ops'] && $GLOBALS['up_targets'] === ['bad.example.com','bad.example.com'], 'Retries log in to the correct site and skip successful pairs');
+    $info = []; $GLOBALS['up_targets'] = [];
     $model->deploy($certificate, $privatekey, ['target'=>'1'], $info);
     $request = end($GLOBALS['up_requests']); parse_str($request['body'], $params);
     upCheck($GLOBALS['up_targets'] === ['panel'] && str_contains($request['url'], '/custom-admin/index.php?c=security&a=ssl'), 'Panel target uses configured admin path and needs no website username');

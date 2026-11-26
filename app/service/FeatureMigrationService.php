@@ -17,7 +17,7 @@ class FeatureMigrationService
         $connection = TaskLockService::connection();
         $lock = new TaskLockService($connection, 'native-features-migration');
         try {
-            $lock->acquire();
+            $lock->acquire(5);
             if ($connection->name('config')->where('key', 'native_features')->value('value') === self::VERSION) return;
             $prefix = (string)config('database.connections.mysql.prefix', env('database.prefix', 'dnsmgr_'));
             if (!preg_match('/\A[a-zA-Z0-9_]{0,64}\z/D', $prefix)) throw new \RuntimeException('数据库表前缀不合法');

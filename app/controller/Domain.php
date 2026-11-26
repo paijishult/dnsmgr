@@ -343,9 +343,9 @@ class Domain extends BaseController
                 if (!$dns) return json(['code' => -1, 'msg' => 'DNS账户不存在']);
                 $result = $dns->addDomain($name);
                 if (!$result) return json(['code' => -1, 'msg' => '添加域名失败，' . $dns->getError()]);
-                try { $name = RecordGuard::domainName($result['name']); }
+                try { $createdName = RecordGuard::domainName($result['name'] ?? null); }
                 catch (\Throwable $e) { return json(['code' => -1, 'msg' => 'DNS平台返回了无效域名']); }
-                if (!api_domain_allowed($name)) return json(['code' => -1, 'msg' => 'DNS平台返回的域名超出API授权范围']);
+                if ($createdName !== $name || !isset($result['id']) || (string)$result['id'] === '') return json(['code' => -1, 'msg' => '平台返回的域名标识与请求不符，请核对云端创建结果']);
                 $thirdid = $result['id'];
             } else {
                 try {
@@ -477,6 +477,7 @@ class Domain extends BaseController
         $page = input('?post.page') ? input('post.page/d') : 1;
         $pagesize = input('?post.pagesize') ? input('post.pagesize/d') : 10;
         $dns = DnsHelper::getModel($aid);
+        if (!$dns) return json(['code' => -1, 'msg' => 'DNS账户不存在或模块不可用']);
         $result = $dns->getDomainList($kw, $page, $pagesize);
         if (!$result) return json(['code' => -1, 'msg' => '获取域名列表失败，' . $dns->getError()]);
 
@@ -621,7 +622,7 @@ class Domain extends BaseController
         }
         if (!$domainRecords) return json(['total' => 0, 'rows' => []]);
 
-        if (empty($keyword) && empty($subdomain) && empty($type) && isNullOrEmpty($line) && empty($status) && empty($value) && $domainRecords['total'] != $drow['recordcount']) {
+        if (isNullOrEmpty($keyword) && isNullOrEmpty($subdomain) && isNullOrEmpty($type) && isNullOrEmpty($line) && isNullOrEmpty($status) && isNullOrEmpty($value) && $domainRecords['total'] != $drow['recordcount']) {
             Db::name('domain')->where('id', $id)->update(['recordcount' => $domainRecords['total']]);
         }
 
@@ -1815,7 +1816,15 @@ class Domain extends BaseController
             if ($snapshotId) {
                 $snapshot = $query->where('id', $snapshotId)->find();
                 if (!$snapshot) throw new Exception('快照不存在');
-                return json(['code' => 0, 'data' => json_decode($snapshot['records'], true, 512, JSON_THROW_ON_ERROR)]);
+                $records = json_decode($snapshot['records'], true, 512, JSON_THROW_ON_ERROR);
+                $baseId = input('post.compare_from/d', 0);
+                if ($baseId) {
+                    $before = Db::name('dns_snapshot')->where('did', $domain['id'])->where('id', $baseId)->value('records');
+                    if ($before === null) throw new Exception('比较起点不存在');
+                    $diff = \app\service\DriftService::difference(json_decode($before, true, 512, JSON_THROW_ON_ERROR), $records);
+                    return json(['code' => 0, 'data' => $diff]);
+                }
+                return json(['code' => 0, 'data' => $records]);
             }
             $total = $query->count();
             $rows = $query->field('id,label,record_count,addtime')->order('id', 'desc')->limit(max(0, input('post.offset/d', 0)), max(1, min(100, input('post.limit/d', 10))))->select();

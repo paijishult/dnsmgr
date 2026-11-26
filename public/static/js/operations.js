@@ -34,8 +34,21 @@ $(function () {
     }
     if(['order','deploy'].indexOf(r.kind)!==-1 && ['失败','失败或部分成功','待验收'].indexOf(r.status)!==-1) button(td,'重试',function(){request('/cert/'+(r.kind==='order'?'order':'deploy')+'/process',{id:r.id,reset:0});},'btn-warning');
   }
+  function needsAttention(r) {
+    switch (panel) {
+      case 'tasks': return !!r.error || ['已切换','失败','失败或部分成功','待验收'].includes(r.status);
+      case 'conflicts': return true;
+      case 'matrix': return Number(r.status) < 0 || Number(r.status) === 2 ||
+        (r.expected_sha256 && r.expected_sha256 !== r.deployed_sha256) ||
+        r.targets.concat(r.verification).some(function(t){return t.status === 'failed';});
+      case 'drift': return Number(r.enabled) === 1 && (!!r.error || r.drifted);
+      case 'credentials': return ['failed','warning','manual'].includes(r.status);
+      case 'notifications': return Number(r.status) < 0 || (Number(r.status) === 0 && Number(r.attempts) > 0);
+    }
+  }
   function render() {
-    var search=$('#opsSearch').val().toLowerCase(), data=rows.filter(function(r){return JSON.stringify(r).toLowerCase().indexOf(search)!==-1;});
+    var search=$('#opsSearch').val().trim().toLowerCase(), attention=$('#opsAttention').prop('checked');
+    var data=rows.filter(function(r){return (!attention || needsAttention(r)) && (!search || JSON.stringify(r).toLowerCase().includes(search));});
     var headings={tasks:['类型 / ID','名称','状态','进度','更新 / 下次运行','错误','操作'],conflicts:['域名','主机记录','共同写入任务','提示'],matrix:['任务','当前指纹 / 到期','最近部署指纹','目标结果','操作'],drift:['域名','状态','上次检查','差异 / 错误','操作'],credentials:['账户','类型','状态','上次检查','到期 / 轮换','说明','操作'],notifications:['ID / 渠道','状态','次数','下次尝试','错误','操作']}[panel];
     var head=$('#opsTable thead').empty(), tr=$('<tr>').appendTo(head);headings.forEach(function(h){$('<th>').text(h).appendTo(tr);});var tbody=$('#opsTable tbody').empty();
     data.forEach(function(r){
@@ -43,8 +56,8 @@ $(function () {
       if(panel==='tasks') {cell(tr,r.kind_name+' #'+r.id);cell(tr,r.name);cell(tr,r.status);cell(tr,r.progress);cell(tr,r.updated_at+' / '+r.next_at);cell(tr,r.error);taskActions(cell(tr,'' ).empty(),r);}
       if(panel==='conflicts') {cell(tr,r.domain);cell(tr,r.rr);cell(tr,r.tasks.map(function(t){return t.kind+' #'+t.id;}).join('、'));cell(tr,r.message);}
       if(panel==='matrix') {cell(tr,r.name);cell(tr,(r.expected_sha256||'未知')+' / '+(r.expires_at||'—'));cell(tr,r.deployed_sha256);cell(tr,r.targets.length+' 个部署回执 / '+r.verification.length+' 个验收结果');td=cell(tr,'').empty();button(td,'部署目标',function(){details(r.name,['目标','结果','错误'],r.targets.map(function(t){return[t.target,labels[t.status]||t.status,t.error];}));});button(td,'验收明细',function(){details(r.name,['目标','IP','结果','实际指纹','到期','错误'],r.verification.map(function(t){return[t.host+':'+t.port,t.address,labels[t.status]||t.status,t.observed_sha256,t.expires_at,t.error];}));});}
-      if(panel==='drift') {cell(tr,r.name||'#'+r.did);cell(tr,!r.enabled?'停用':r.error?'检查失败':r.drifted?'发现变化':'一致');cell(tr,date(r.checked_at));cell(tr,r.error||('新增 '+(r.diff.added_count||0)+' / 移除 '+(r.diff.removed_count||0)));td=cell(tr,'').empty();button(td,'差异',function(){var entries=[];['removed','added'].forEach(function(k){(r.diff[k]||[]).forEach(function(t){entries.push([k==='added'?'新增':'移除',t.Name,t.Type,Array.isArray(t.Value)?t.Value.join('\n'):t.Value,t.TTL]);});});details(r.name,['变更','名称','类型','值','TTL'],entries);});if(r.enabled)button(td,'检查',function(){operation('check_drift',r.did);});button(td,'接受当前为基线',function(){if(window.confirm('将当前解析设为新基线，并清除已记录差异？'))operation('baseline',r.did,{interval:r.interval_seconds});});if(r.enabled)button(td,'停用',function(){operation('disable_watch',r.did);});}
-      if(panel==='credentials') {cell(tr,r.name||'#'+r.aid);cell(tr,r.kind+' / '+r.provider);cell(tr,(r.enabled?'':'未启用 · ')+(labels[r.status]||r.status));cell(tr,date(r.checked_at));cell(tr,(r.api_expires_at||r.expires_at||'未设置到期')+' / '+r.rotation_days+'天');cell(tr,r.error);td=cell(tr,'').empty();button(td,'设置',function(){credential=r;$('#credentialTitle').text('凭据设置 · '+r.kind+' #'+r.aid);$('#credentialEnabled').prop('checked',!!Number(r.enabled));$('#credentialExpires').val((r.expires_at||'').slice(0,10));$('#credentialRotated').val((r.rotated_at||'').slice(0,10));$('#credentialDays').val(r.rotation_days);$('#credentialModal').modal('show');});button(td,'检查',function(){operation('credential_check',r.aid,{kind:r.kind});});}
+      if(panel==='drift') {cell(tr,r.name||'#'+r.did);cell(tr,Number(r.enabled)!==1?'停用':r.error?'检查失败':r.drifted?'发现变化':'一致');cell(tr,date(r.checked_at));cell(tr,r.error||('新增 '+(r.diff.added_count||0)+' / 移除 '+(r.diff.removed_count||0)));td=cell(tr,'').empty();button(td,'差异',function(){var entries=[];['removed','added'].forEach(function(k){(r.diff[k]||[]).forEach(function(t){entries.push([k==='added'?'新增':'移除',t.Name,t.Type,Array.isArray(t.Value)?t.Value.join('\n'):t.Value,t.TTL]);});});details(r.name,['变更','名称','类型','值','TTL'],entries);});if(Number(r.enabled)===1)button(td,'检查',function(){operation('check_drift',r.did);});button(td,'接受当前为基线',function(){if(window.confirm('将当前解析设为新基线，并清除已记录差异？'))operation('baseline',r.did,{interval:r.interval_seconds});});if(Number(r.enabled)===1)button(td,'停用',function(){operation('disable_watch',r.did);});}
+      if(panel==='credentials') {cell(tr,r.name||'#'+r.aid);cell(tr,r.kind+' / '+r.provider);cell(tr,(Number(r.enabled)===1?'':'未启用 · ')+(labels[r.status]||r.status));cell(tr,date(r.checked_at));cell(tr,(r.api_expires_at||r.expires_at||'未设置到期')+' / '+r.rotation_days+'天');cell(tr,r.error);td=cell(tr,'').empty();button(td,'设置',function(){credential=r;$('#credentialTitle').text('凭据设置 · '+r.kind+' #'+r.aid);$('#credentialEnabled').prop('checked',!!Number(r.enabled));$('#credentialExpires').val((r.expires_at||'').slice(0,10));$('#credentialRotated').val((r.rotated_at||'').slice(0,10));$('#credentialDays').val(r.rotation_days);$('#credentialModal').modal('show');});button(td,'检查',function(){operation('credential_check',r.aid,{kind:r.kind});});}
       if(panel==='notifications') {cell(tr,r.id+' / '+r.channel);cell(tr,Number(r.status)===1?'已送达':Number(r.status)===-1?'重试耗尽':'待发送');cell(tr,r.attempts);cell(tr,Number(r.status)===0?date(r.nexttime):'—');cell(tr,r.error);td=cell(tr,'').empty();if(Number(r.status)===-1)button(td,'重试',function(){operation('notification_retry',r.id);});}
     });
     if(!data.length)$('<tr>').append($('<td>').attr('colspan',headings.length).text('暂无记录')).appendTo(tbody);
@@ -53,8 +66,14 @@ $(function () {
     var token=++generation;$('#opsKind').toggle(panel==='tasks');$('#watchForm').toggle(panel==='drift');$('#opsHelp').text(help[panel]);
     $.post('/operations/data',{panel:panel,kind:$('#opsKind').val()},null,'json').done(function(r){if(token!==generation)return;if(r.code!==0){message(r.msg||'加载失败',true);return;}rows=r.rows||[];$('#opsHeartbeat').text('调度心跳：'+r.heartbeat);render();}).fail(function(){if(token===generation)message('加载失败，请重试',true);});
   }
-  $('#opsTabs').on('click','[data-panel]',function(e){e.preventDefault();panel=$(this).data('panel');$(this).parent().addClass('active').siblings().removeClass('active');$('#opsSearch').val('');$('#opsMessage').empty();load();});
-  $('#opsKind,#opsRefresh').on('change click',load);$('#opsSearch').on('input',render);
+  $('#opsTabs').on('click','[data-panel]',function(e){e.preventDefault();panel=$(this).data('panel');$(this).parent().addClass('active').siblings().removeClass('active');$('#opsSearch').val('');$('#opsMessage').empty();resetList();load();});
+  function resetList() {
+    rows = []; render();
+    $('#opsTable tbody td').text('正在加载…');
+  }
+  $('#opsKind').on('change',function(){resetList();load();});
+  $('#opsRefresh').on('click',load);
+  $('#opsAttention').on('change',render);$('#opsSearch').on('input',render);
   $('#watchForm').on('submit',function(e){e.preventDefault();operation('watch',Number($('#watchDomain').val()),{interval:$('#watchInterval').val()});});
   $('#credentialForm').on('submit',function(e){e.preventDefault();if(!credential)return;operation('credential_save',credential.aid,{kind:credential.kind,enabled:$('#credentialEnabled').prop('checked')?1:0,expires_at:$('#credentialExpires').val(),rotated_at:$('#credentialRotated').val(),rotation_days:$('#credentialDays').val()}).done(function(r){if(r.code===0)$('#credentialModal').modal('hide');});});
   setInterval(function(){if(!document.hidden&&!busy&&!$('.modal.in').length)load();},30000);load();
